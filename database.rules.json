@@ -1,0 +1,17 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "boards": {
+      "$board": {
+        ".read": "$board.length >= 16",
+        ".write": "$board.length >= 16",
+        "history": {
+          "$entry": {
+            ".validate": "newData.hasChildren(['id', 'type', 'date'])"
+          }
+        }
+      }
+    }
+  }
+}
