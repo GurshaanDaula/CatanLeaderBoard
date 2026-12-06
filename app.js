@@ -34,11 +34,11 @@
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   /* ---------------- State ---------------- */
-  const defaultState = () => ({ history: [], rankBy: 'points', lastLeaderId: null, sound: true });
+  const defaultState = () => ({ history: [], sheep: [], lastLeaderId: null, sound: true });
   function load() {
     try {
       const s = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      if (s && Array.isArray(s.history)) return { ...defaultState(), ...s };
+      if (s && Array.isArray(s.history)) return { ...defaultState(), ...s, sheep: Array.isArray(s.sheep) ? s.sheep : [] };
     } catch (e) { /* ignore */ }
     return defaultState();
   }
@@ -95,23 +95,23 @@
   })();
 
   /* ---------------- Stats ---------------- */
-  function computeStats(rankBy = state.rankBy) {
+  const gamePlayers = h => h.players || Object.keys(h.vp || {});
+  const isWinAdjust = h => h.type === 'adjust' && h.kind === 'win';
+  function computeStats() {
     const byId = {};
-    PLAYERS.forEach(p => (byId[p.id] = { ...p, points: 0, wins: 0, games: 0, best: 0, roads: 0, armies: 0 }));
+    PLAYERS.forEach(p => (byId[p.id] = { ...p, wins: 0, games: 0, roads: 0, armies: 0, sheep: 0 }));
     for (const h of state.history) {
       if (h.type === 'game') {
-        for (const [id, vp] of Object.entries(h.vp || {})) {
-          const s = byId[id]; if (!s) continue;
-          s.points += vp; s.games++; s.best = Math.max(s.best, vp);
-        }
+        gamePlayers(h).forEach(id => { if (byId[id]) byId[id].games++; });
         if (byId[h.winner]) byId[h.winner].wins++;
         if (byId[h.longestRoad]) byId[h.longestRoad].roads++;
         if (byId[h.largestArmy]) byId[h.largestArmy].armies++;
-      } else if (h.type === 'adjust') {
-        if (byId[h.player]) byId[h.player].points += h.delta;
+      } else if (isWinAdjust(h)) {
+        if (byId[h.player]) byId[h.player].wins = Math.max(0, byId[h.player].wins + h.delta);
       }
     }
-    const key = rankBy === 'wins' ? s => [s.wins, s.points] : s => [s.points, s.wins];
+    (state.sheep || []).forEach(sh => { if (byId[sh.owner]) byId[sh.owner].sheep++; });
+    const key = s => [s.wins, 0];
     const order = id => PLAYERS.findIndex(p => p.id === id);
     const list = Object.values(byId).sort((a, b) => {
       const ka = key(a), kb = key(b);
@@ -161,6 +161,16 @@
       wave() { if (!on()) return; noise(0, 2.4, 0.12, 500, 'lowpass'); },
       cannon() { if (!on()) return; tone(55, 0, 0.6, 'sine', 0.55); noise(0, 0.5, 0.5, 400, 'lowpass'); },
       splash() { if (!on()) return; noise(0, 0.7, 0.3, 1200, 'bandpass'); },
+      baa() {
+        if (!on()) return;
+        const c = ctx, t = c.currentTime, o = c.createOscillator(), lfo = c.createOscillator(), lg = c.createGain(), f = c.createBiquadFilter(), g = c.createGain();
+        const base = rand(330, 430);
+        o.type = 'sawtooth'; o.frequency.setValueAtTime(base, t); o.frequency.linearRampToValueAtTime(base * 0.86, t + 0.7);
+        lfo.frequency.value = 9; lg.gain.value = 22; lfo.connect(lg).connect(o.frequency);
+        f.type = 'lowpass'; f.frequency.value = 1400; f.Q.value = 4;
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13, t + 0.06); g.gain.setValueAtTime(0.13, t + 0.45); g.gain.exponentialRampToValueAtTime(0.001, t + 0.8);
+        o.connect(f).connect(g).connect(c.destination); o.start(t); lfo.start(t); o.stop(t + 0.85); lfo.stop(t + 0.85);
+      },
       horn() { if (!on()) return; [196, 247, 294].forEach((f, i) => tone(f, i * 0.05, 1.6, 'sawtooth', 0.045)); tone(98, 0, 1.6, 'triangle', 0.2); },
       fanfare() {
         if (!on()) return;
@@ -1003,7 +1013,6 @@
   let lastShown = {};
   function render({ animateFrom } = {}) {
     const stats = computeStats();
-    $$('#rankSeg button').forEach(b => b.classList.toggle('on', b.dataset.rank === state.rankBy));
     renderTiles(stats, animateFrom);
     renderRoad(false, stats);
     renderFeats(stats);
@@ -1022,9 +1031,9 @@
       t.innerHTML = `<div class="tile-rays"></div><div class="tile-hex"></div>
         <div class="tile-body"><div class="tile-rank"></div><h3 class="tile-name">${esc(p.name)}</h3>
           <div class="token-row">
-            <button class="adj minus" data-adj="-1" data-id="${p.id}" aria-label="Remove a point from ${esc(p.name)}">−</button>
+            <button class="adj minus" data-adj="-1" data-id="${p.id}" aria-label="Take a win from ${esc(p.name)}">−</button>
             <div class="token"><b class="token-num">0</b><span class="token-unit"></span><span class="token-pips"></span></div>
-            <button class="adj plus" data-adj="1" data-id="${p.id}" aria-label="Add a point to ${esc(p.name)}">+</button>
+            <button class="adj plus" data-adj="1" data-id="${p.id}" aria-label="Give ${esc(p.name)} a win">+</button>
           </div>
           <div class="tile-label"></div><div class="tile-stats"></div></div>
         <svg class="tile-crown" viewBox="0 0 64 48" aria-hidden="true"><use href="#i-crown"/></svg>`;
@@ -1033,7 +1042,6 @@
   }
   function renderTiles({ list, leader }, animateFrom) {
     ensureTiles();
-    const byWins = state.rankBy === 'wins';
     const second = list[1];
     $('#realmTitle').textContent = leader ? `${leader.name} rules the realm` : state.history.length ? 'The throne is contested' : 'The throne awaits';
     list.forEach((s, i) => {
@@ -1044,14 +1052,12 @@
       const title = isLeader ? RANK_TITLES[0] : s.primary === 0 ? 'Aspiring Settler' : s.rank === 1 ? 'Co-Ruler' : RANK_TITLES[Math.min(s.rank - 1, 3)];
       $('.tile-rank', t).textContent = `${ORDINALS[s.rank - 1]} place`;
       $('.token-pips', t).innerHTML = '<i></i>'.repeat(6 - s.rank);
-      const big = byWins ? s.wins : s.points;
-      $('.token-unit', t).textContent = byWins ? (s.wins === 1 ? 'win' : 'wins') : 'VP';
+      const big = s.wins;
+      $('.token-unit', t).textContent = s.wins === 1 ? 'win' : 'wins';
       $('.tile-label', t).textContent = title;
       let lead = '';
       if (isLeader && second) { const m = s.primary - second.primary; lead = m > 0 ? `leads by ${m} · ` : 'wins tiebreak · '; }
-      $('.tile-stats', t).textContent = lead + (byWins
-        ? `${s.points} pts · ${s.games} game${s.games === 1 ? '' : 's'}`
-        : `${s.wins} win${s.wins === 1 ? '' : 's'} · ${s.games} game${s.games === 1 ? '' : 's'}`);
+      $('.tile-stats', t).textContent = lead + `${s.games} game${s.games === 1 ? '' : 's'} · ${s.sheep} sheep`;
       const el = $('.token-num', t);
       const from = animateFrom && animateFrom[s.id] !== undefined ? animateFrom[s.id] : lastShown[s.id];
       if (from !== undefined && from !== big) {
@@ -1127,8 +1133,8 @@
     }
     const { list } = stats;
     const max = Math.max(0, ...list.map(s => s.primary));
-    const unit = state.rankBy === 'wins' ? 'wins' : 'VP';
-    const finish = Math.max(state.rankBy === 'wins' ? 5 : 10, Math.ceil((max * 1.2) / 5) * 5);
+    const unit = 'wins';
+    const finish = Math.max(5, Math.ceil((max * 1.2) / 5) * 5);
     $('#roadFinish').textContent = `${finish} ${unit}`;
     $('#roadNote').textContent = `First to ${finish} ${unit} reaches the city`;
     $('#roadLegend').innerHTML = list.map((s, i) => {
@@ -1159,8 +1165,6 @@
   // ---- Hall of Records ----
   function renderFeats({ list }) {
     const games = state.history.filter(h => h.type === 'game');
-    let best = null;
-    games.forEach(g => Object.entries(g.vp || {}).forEach(([id, vp]) => { if (!best || vp > best.vp) best = { id, vp, date: g.date }; }));
     let streak = null;
     for (let i = games.length - 1; i >= 0; i--) {
       if (!streak) streak = { id: games[i].winner, n: 1 };
@@ -1174,9 +1178,9 @@
       return { names: who.map(s => s.name).join(' & '), n: top };
     };
     const name = id => esc((PLAYER_BY_ID[id] || { name: '—' }).name);
-    const roads = most('roads'), armies = most('armies');
+    const roads = most('roads'), armies = most('armies'), flock = most('sheep');
     const feats = [
-      ['star', 'Best game', best ? `<b>${name(best.id)}</b> · ${best.vp} VP` : 'No games yet'],
+      ['sheep', 'Top shepherd', flock ? `<b>${esc(flock.names)}</b> · ${flock.n} sheep named` : 'No sheep yet'],
       ['flame', 'Win streak', streak ? `<b>${name(streak.id)}</b> · ${streak.n} in a row` : 'No games yet'],
       ['road', 'Road builder', roads ? `<b>${esc(roads.names)}</b> · ${roads.n}× longest road` : 'Unclaimed'],
       ['sword', 'Warlord', armies ? `<b>${esc(armies.names)}</b> · ${armies.n}× largest army` : 'Unclaimed'],
@@ -1188,7 +1192,7 @@
   // ---- Ship's log ----
   let showAllHistory = false;
   function renderHistory() {
-    const items = [...state.history].reverse();
+    const items = state.history.filter(h => h.type === 'game' || isWinAdjust(h)).reverse();
     const games = state.history.filter(h => h.type === 'game').length;
     $('#historyCount').textContent = `${games} game${games === 1 ? '' : 's'} recorded`;
     const list = $('#historyList');
@@ -1203,13 +1207,13 @@
       if (h.type === 'adjust') {
         const p = PLAYER_BY_ID[h.player] || { name: '?', color: '#888' };
         return `<div class="h-item adjust-item"><div class="h-date">${dateTxt}</div>
-          <div class="h-main"><i class="h-dot" style="--pc:${p.color}"></i><span><b>${esc(p.name)}</b> ${h.delta > 0 ? '+' : '−'}${Math.abs(h.delta)} point${Math.abs(h.delta) === 1 ? '' : 's'} (manual)</span></div>
+          <div class="h-main"><i class="h-dot" style="--pc:${p.color}"></i><span><b>${esc(p.name)}</b> ${h.delta > 0 ? '+' : '−'}${Math.abs(h.delta)} win${Math.abs(h.delta) === 1 ? '' : 's'} (added by hand)</span></div>
           <button class="btn-quiet" data-del="${h.id}">Undo</button></div>`;
       }
       const w = PLAYER_BY_ID[h.winner];
-      const vps = Object.entries(h.vp || {}).sort((a, b) => b[1] - a[1]).map(([id, vp]) => {
+      const vps = gamePlayers(h).filter(id => id !== h.winner).map(id => {
         const p = PLAYER_BY_ID[id]; if (!p) return '';
-        return `<span class="h-vp ${id === h.winner ? 'win' : ''}" style="--pc:${p.color}"><i></i>${esc(p.name)} ${vp}</span>`;
+        return `<span class="h-vp" style="--pc:${p.color}"><i></i>${esc(p.name)}</span>`;
       }).join('');
       const awards = [
         h.longestRoad && PLAYER_BY_ID[h.longestRoad] ? `Longest road: ${esc(PLAYER_BY_ID[h.longestRoad].name)}` : '',
@@ -1228,7 +1232,7 @@
   function commit(mutate, opts = {}) {
     const before = computeStats();
     const animateFrom = {};
-    before.list.forEach(s => (animateFrom[s.id] = state.rankBy === 'wins' ? s.wins : s.points));
+    before.list.forEach(s => (animateFrom[s.id] = s.wins));
     const beforeHist = JSON.parse(JSON.stringify(state.history));
     mutate();
     sync.diff(beforeHist, state.history);
@@ -1246,7 +1250,7 @@
   function floatPoints(tile, delta) {
     const f = document.createElement('div');
     f.className = 'float-pts';
-    f.textContent = (delta > 0 ? '+' : '−') + Math.abs(delta);
+    f.textContent = (delta > 0 ? '+' : '−') + Math.abs(delta) + (Math.abs(delta) === 1 ? ' win' : ' wins');
     f.style.color = delta > 0 ? 'var(--success)' : 'var(--danger)';
     tile.appendChild(f); setTimeout(() => f.remove(), 1000);
   }
@@ -1257,10 +1261,10 @@
     delta > 0 ? sound.plus() : sound.minus();
     const last = state.history[state.history.length - 1];
     commit(() => {
-      if (last && last.type === 'adjust' && last.player === id && Date.now() - last.ts < 60000 && Math.sign(last.delta) === Math.sign(delta)) {
+      if (last && isWinAdjust(last) && last.player === id && Date.now() - last.ts < 60000 && Math.sign(last.delta) === Math.sign(delta)) {
         last.delta += delta; last.ts = Date.now();
       } else {
-        state.history.push({ id: uid(), type: 'adjust', player: id, delta, date: new Date().toISOString(), ts: Date.now() });
+        state.history.push({ id: uid(), type: 'adjust', kind: 'win', player: id, delta, date: new Date().toISOString(), ts: Date.now() });
       }
     });
     floatPoints(btn.closest('.tile'), delta);
@@ -1269,22 +1273,13 @@
   $('#historyList').addEventListener('click', e => {
     const b = e.target.closest('[data-del]'); if (!b) return;
     const h = state.history.find(x => x.id === b.dataset.del); if (!h) return;
-    const msg = h.type === 'game' ? 'Delete this game from the log? Points and wins from it will be removed.' : 'Undo this manual point change?';
+    const msg = h.type === 'game' ? 'Delete this game from the log? The win from it will be removed.' : 'Undo this win change?';
     if (!confirm(msg)) return;
     commit(() => { state.history = state.history.filter(x => x.id !== h.id); });
     toast(h.type === 'game' ? 'Game removed' : 'Change undone');
   });
   $('#historyMore').addEventListener('click', () => { showAllHistory = !showAllHistory; renderHistory(); });
 
-  $('#rankSeg').addEventListener('click', e => {
-    const b = e.target.closest('[data-rank]'); if (!b || b.dataset.rank === state.rankBy) return;
-    sound.click();
-    state.rankBy = b.dataset.rank;
-    lastShown = {};
-    const { leader } = computeStats();
-    if (leader) state.lastLeaderId = leader.id;
-    save(); render();
-  });
   $('#soundBtn').addEventListener('click', () => { state.sound = !state.sound; save(); render(); if (state.sound) sound.click(); });
 
   /* ---------------- Menu ---------------- */
@@ -1312,9 +1307,9 @@
     }
     if (act === 'import') $('#importFile').click();
     if (act === 'reset') {
-      if (!confirm('Erase ALL games and points? This cannot be undone (download a backup first if unsure).')) return;
+      if (!confirm('Erase ALL games and wins? Your named sheep stay in their field. This cannot be undone (download a backup first if unsure).')) return;
       sync.replaceAll(state.history, []);
-      state = { ...defaultState(), sound: state.sound }; lastShown = {}; save(); render(); toast('The island has been reset');
+      state = { ...defaultState(), sound: state.sound, sheep: state.sheep }; lastShown = {}; save(); render(); toast('The island has been reset');
     }
   });
   $('#importFile').addEventListener('change', async e => {
@@ -1324,7 +1319,7 @@
       if (!data || !Array.isArray(data.history)) throw new Error('bad');
       if (!confirm('Replace the current leaderboard with this backup?')) return;
       const oldHist = state.history;
-      state = { ...defaultState(), ...data, history: histSort(data.history.filter(h => h && h.id && h.type)) }; lastShown = {};
+      state = { ...defaultState(), ...data, sheep: Array.isArray(data.sheep) ? data.sheep : state.sheep, history: histSort(data.history.filter(h => h && h.id && h.type)) }; lastShown = {};
       sync.replaceAll(oldHist, state.history);
       const { leader } = computeStats(); state.lastLeaderId = leader ? leader.id : null;
       save(); render(); toast('Backup restored');
@@ -1336,33 +1331,21 @@
   let draft = null;
   function openGameModal() {
     sound.click();
-    draft = { played: {}, vp: {}, winner: null, winnerManual: false, longestRoad: null, largestArmy: null };
-    PLAYERS.forEach(p => { draft.played[p.id] = true; draft.vp[p.id] = 2; });
+    draft = { played: {}, winner: null, longestRoad: null, largestArmy: null };
+    PLAYERS.forEach(p => { draft.played[p.id] = true; });
     $('#gameDate').value = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
     $('#gameErr').textContent = '';
     renderDraft();
     modal.classList.add('open'); modal.setAttribute('aria-hidden', 'false');
   }
   function closeGameModal() { modal.classList.remove('open'); modal.setAttribute('aria-hidden', 'true'); }
-  function autoWinner() {
-    const ids = PLAYERS.filter(p => draft.played[p.id]).map(p => p.id);
-    if (!ids.length) return null;
-    const max = Math.max(...ids.map(id => draft.vp[id]));
-    const tops = ids.filter(id => draft.vp[id] === max);
-    return tops.length === 1 ? tops[0] : null;
-  }
   function renderDraft() {
-    if (!draft.winnerManual || !draft.played[draft.winner]) { draft.winner = autoWinner(); draft.winnerManual = false; }
-    ['longestRoad', 'largestArmy'].forEach(k => { if (draft[k] && !draft.played[draft[k]]) draft[k] = null; });
+    ['winner', 'longestRoad', 'largestArmy'].forEach(k => { if (draft[k] && !draft.played[draft[k]]) draft[k] = null; });
     $('#gameRows').innerHTML = PLAYERS.map(p => `
       <div class="g-row ${draft.played[p.id] ? '' : 'off'} ${draft.winner === p.id ? 'top' : ''}" style="--pc:${p.color}">
         <input type="checkbox" class="g-check" data-play="${p.id}" ${draft.played[p.id] ? 'checked' : ''} aria-label="${esc(p.name)} played" />
         <div class="g-name"><i></i>${esc(p.name)} ${draft.winner === p.id ? '<svg viewBox="0 0 64 48" aria-label="winner"><use href="#i-crown"/></svg>' : ''}</div>
-        <div class="stepper">
-          <button data-vp="-1" data-id="${p.id}" ${draft.played[p.id] ? '' : 'disabled'} aria-label="Less">−</button>
-          <output>${draft.vp[p.id]}</output>
-          <button data-vp="1" data-id="${p.id}" ${draft.played[p.id] ? '' : 'disabled'} aria-label="More">+</button>
-        </div>
+        <span class="g-state">${draft.played[p.id] ? 'Played' : 'Sat out'}</span>
       </div>`).join('');
     const pills = (key, allowNone) => (allowNone ? `<button class="pill ${draft[key] === null ? 'on' : ''}" data-pill="${key}" data-id="">None</button>` : '') +
       PLAYERS.filter(p => draft.played[p.id]).map(p => `<button class="pill ${draft[key] === p.id ? 'on' : ''}" data-pill="${key}" data-id="${p.id}" style="--pc:${p.color};--pt:${p.text}">${esc(p.name)}</button>`).join('');
@@ -1372,12 +1355,10 @@
   }
   modal.addEventListener('click', e => {
     if (e.target === modal || e.target.closest('[data-close]')) return closeGameModal();
-    const vp = e.target.closest('[data-vp]');
-    if (vp) { const id = vp.dataset.id; draft.vp[id] = clamp(draft.vp[id] + +vp.dataset.vp, 0, 30); sound.click(); renderDraft(); return; }
     const pill = e.target.closest('[data-pill]');
     if (pill) {
       const key = pill.dataset.pill, id = pill.dataset.id || null;
-      if (key === 'winner') { draft.winner = id; draft.winnerManual = true; } else draft[key] = draft[key] === id ? null : id;
+      if (key === 'winner') draft.winner = id; else draft[key] = draft[key] === id ? null : id;
       sound.click(); renderDraft();
     }
   });
@@ -1386,17 +1367,22 @@
     const ids = PLAYERS.filter(p => draft.played[p.id]).map(p => p.id);
     const err = $('#gameErr');
     if (ids.length < 2) { err.textContent = 'At least two players need to have played.'; return; }
-    if (!draft.winner) { err.textContent = 'There\'s a tie at the top — tap who actually won.'; return; }
-    const vp = {}; ids.forEach(id => (vp[id] = draft.vp[id]));
+    if (!draft.winner) { err.textContent = 'Tap who won the game.'; return; }
     const entry = { id: uid(), type: 'game', date: $('#gameDate').value || new Date().toISOString().slice(0, 10), ts: Date.now(),
-      vp, winner: draft.winner, longestRoad: draft.longestRoad, largestArmy: draft.largestArmy };
+      players: ids, winner: draft.winner, longestRoad: draft.longestRoad, largestArmy: draft.largestArmy };
     closeGameModal();
     sound.dice();
     commit(() => { state.history.push(entry); histSort(state.history); });
-    toast(`Game sealed — ${PLAYER_BY_ID[entry.winner].name} wins!`);
+    toast(`Game sealed — ${PLAYER_BY_ID[entry.winner].name} wins!`, { label: 'Name a sheep', fn: () => { hideLeader(); openSheepModal(entry.winner); } });
   });
   $('#logGameBtn').addEventListener('click', openGameModal);
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeGameModal(); hideLeader(); } });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if ($('#sheepModal').classList.contains('open')) return closeSheepModal();
+    if ($('#sheepCard').classList.contains('show')) return hideSheepCard();
+    if ($('#fields').classList.contains('open')) return closeFields();
+    closeGameModal(); hideLeader();
+  });
 
   /* ---------------- Leader celebration ---------------- */
   let leaderTimer = null;
@@ -1406,9 +1392,7 @@
     ov.classList.remove('show', 'hide');
     ov.style.setProperty('--pc', p.color);
     $('#loName').innerHTML = [...p.name.toUpperCase()].map((ch, i) => `<span style="--i:${i};--r:${rand(-50, 50).toFixed(0)}deg">${esc(ch)}</span>`).join('');
-    $('#loSub').innerHTML = state.rankBy === 'wins'
-      ? `has seized the lead with <b>${s.wins}</b> win${s.wins === 1 ? '' : 's'}!`
-      : `has seized the lead with <b>${s.points}</b> victory points!`;
+    $('#loSub').innerHTML = `has seized the lead with <b>${s.wins}</b> win${s.wins === 1 ? '' : 's'}!`;
     void ov.offsetWidth;
     ov.classList.add('show'); ov.setAttribute('aria-hidden', 'false');
     sound.fanfare();
@@ -1430,11 +1414,19 @@
 
   const confetti = (() => {
     const cv = $('#confetti'), ctx = cv.getContext('2d');
-    let parts = [], raf = null, spawnUntil = 0, color = '#f7c843', treasure = false;
+    let parts = [], raf = null, spawnUntil = 0, color = '#f7c843', treasure = false, tick = 0;
+    const MAX = 110, sprites = {};
+    const sprite = e => {
+      if (sprites[e]) return sprites[e];
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      const x = c.getContext('2d'); x.font = '48px serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(e, 32, 36);
+      return (sprites[e] = c);
+    };
     const resize = () => { cv.width = innerWidth * devicePixelRatio; cv.height = innerHeight * devicePixelRatio; };
     addEventListener('resize', resize); resize();
     function spawn(n, burst) {
       const W = innerWidth, H = innerHeight;
+      n = Math.min(n, MAX - parts.length);
       for (let i = 0; i < n; i++) {
         const kind = Math.random();
         parts.push({ x: burst ? W / 2 : rand(0, W), y: burst ? H / 2 : -40,
@@ -1448,11 +1440,11 @@
     function frame() {
       ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
       ctx.clearRect(0, 0, innerWidth, innerHeight);
-      if (performance.now() < spawnUntil) spawn(3, false);
+      if (performance.now() < spawnUntil && ++tick % 4 === 0) spawn(1, false);
       parts.forEach(p => {
         p.vy += 0.32; p.vx *= 0.99; p.x += p.vx; p.y += p.vy; p.r += p.vr;
         ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r);
-        if (p.type === 'emoji') { ctx.font = `${p.size}px serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(p.emoji, 0, 0); }
+        if (p.type === 'emoji') ctx.drawImage(sprite(p.emoji), -p.size / 2, -p.size / 2, p.size, p.size);
         else if (p.type === 'hex') { hex(0, 0, p.size / 2.4); ctx.fillStyle = p.col; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.stroke(); }
         else { ctx.scale(Math.cos(p.r * 3), 1); ctx.beginPath(); ctx.arc(0, 0, p.size / 3, 0, Math.PI * 2); ctx.fillStyle = '#f7c843'; ctx.fill(); ctx.strokeStyle = '#a86e06'; ctx.lineWidth = 2; ctx.stroke(); }
         ctx.restore();
@@ -1462,13 +1454,211 @@
       else { raf = null; ctx.clearRect(0, 0, innerWidth, innerHeight); }
     }
     return {
-      burst(c, mode) { color = c; treasure = mode === 'treasure'; spawnUntil = performance.now() + 4500; setTimeout(() => spawn(140, true), 850); if (!raf) raf = requestAnimationFrame(frame); },
+      burst(c, mode) { color = c; treasure = mode === 'treasure'; spawnUntil = performance.now() + 2500; setTimeout(() => spawn(45, true), 850); if (!raf) raf = requestAnimationFrame(frame); },
       stop() { spawnUntil = 0; },
     };
   })();
 
   let toastT = null;
-  function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2400); }
+  function toast(msg, action) {
+    const t = $('#toast'); t.textContent = msg;
+    if (action) {
+      const b = document.createElement('button'); b.textContent = action.label;
+      b.addEventListener('click', () => { t.classList.remove('show'); action.fn(); });
+      t.appendChild(b);
+    }
+    t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), action ? 9000 : 2400);
+  }
+
+  /* =====================================================================
+     SHEEP FIELDS — every win names a sheep, and they all roam here
+     ===================================================================== */
+  const sheepSvg = () => `<svg class="sh-art" viewBox="-2 -2 108 82" aria-hidden="true"><g class="sh-flip">
+      <g fill="#3b2f2a"><rect class="sh-leg a" x="26" y="52" width="7" height="22" rx="3"/><rect class="sh-leg b" x="38" y="54" width="7" height="20" rx="3"/>
+        <rect class="sh-leg b" x="60" y="54" width="7" height="20" rx="3"/><rect class="sh-leg a" x="71" y="52" width="7" height="22" rx="3"/></g>
+      <g class="sh-wool" fill="#fbf8ef" stroke="#d6ccb6" stroke-width="2">
+        <circle cx="24" cy="46" r="13"/><circle cx="32" cy="32" r="16"/><circle cx="50" cy="26" r="18"/><circle cx="67" cy="30" r="16"/>
+        <circle cx="76" cy="44" r="13"/><circle cx="36" cy="52" r="14"/><circle cx="56" cy="52" r="15"/><circle cx="50" cy="40" r="18" stroke="none"/>
+        <path d="M74 30 Q84 38 80 54" fill="none" stroke="var(--oc)" stroke-width="6" stroke-linecap="round"/>
+        <circle cx="80" cy="56" r="4.5" fill="#f7c843" stroke="#8a5a07" stroke-width="1.5"/>
+      </g>
+      <g class="sh-head">
+        <ellipse cx="80" cy="25" rx="8" ry="3.6" fill="#2a201c" transform="rotate(-24 80 25)"/>
+        <ellipse cx="89" cy="34" rx="11" ry="13" fill="#3b2f2a"/>
+        <ellipse class="sh-jaw" cx="92" cy="45" rx="6" ry="3" fill="#2a201c"/>
+        <circle cx="86" cy="23" r="7" fill="#fbf8ef" stroke="#d6ccb6" stroke-width="2"/>
+        <circle cx="93" cy="32" r="2.6" fill="#fff"/><circle cx="93.8" cy="32.4" r="1.3" fill="#111"/>
+      </g></g></svg>`;
+
+  const fields = $('#fields'), pasture = $('#pasture');
+  const flock = new Map(); // sheep id -> { el, x, y, tx, ty, v, mode, until }
+  let fieldsRaf = null, fieldsLast = 0, flockFilter = null, pickedSheep = null;
+  $('#fencePosts').innerHTML = Array.from({ length: 21 }, (_, i) => `<rect x="${i * 60 - 7}" y="4" width="14" height="54" rx="3"/>`).join('');
+
+  const sheepList = () => (state.sheep || []).slice().sort((a, b) => (a.ts || 0) - (b.ts || 0));
+  const fmtDate = d => { const x = new Date(String(d).length === 10 ? d + 'T12:00:00' : d); return isNaN(x) ? '' : x.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); };
+
+  function placeSheep(f) {
+    const W = pasture.clientWidth, H = pasture.clientHeight;
+    const sc = 0.55 + 0.6 * f.y;
+    f.el.style.transform = `translate(${(f.x * W).toFixed(1)}px, ${(f.y * H).toFixed(1)}px) translate(-50%, -100%) scale(${sc.toFixed(3)})`;
+    f.el.style.zIndex = Math.round(f.y * 1000);
+  }
+  function pickTarget(f) {
+    f.tx = clamp(f.x + rand(-0.35, 0.35), 0.06, 0.94);
+    f.ty = clamp(f.y + rand(-0.3, 0.3), 0.14, 0.98);
+    f.mode = 'walk'; f.el.classList.add('walking'); f.el.classList.remove('grazing');
+    f.el.classList.toggle('left', f.tx < f.x);
+  }
+  function rest(f, now) {
+    f.mode = Math.random() < 0.7 ? 'graze' : 'idle'; f.until = now + rand(2000, 7000);
+    f.el.classList.remove('walking'); f.el.classList.toggle('grazing', f.mode === 'graze');
+  }
+  function addSheepEl(sh, arriving = false) {
+    const p = PLAYER_BY_ID[sh.owner] || PLAYERS[0];
+    const el = document.createElement('button');
+    el.className = 'sheep' + (arriving ? ' arrive' : '');
+    el.dataset.id = sh.id;
+    el.style.setProperty('--oc', p.color); el.style.setProperty('--ot', p.text);
+    el.setAttribute('aria-label', `${sh.name}, named by ${p.name}`);
+    el.innerHTML = `<span class="sh-tag">${esc(sh.name)}</span>${sheepSvg()}`;
+    pasture.appendChild(el);
+    const f = { el, x: rand(0.08, 0.92), y: rand(0.18, 0.95), v: rand(0.045, 0.08), mode: 'idle', until: 0 };
+    if (arriving) { f.x = rand(0.3, 0.7); f.y = rand(0.45, 0.75); }
+    flock.set(sh.id, f);
+    placeSheep(f);
+    if (arriving) { rest(f, performance.now() + 1200); setTimeout(() => el.classList.remove('arrive'), 1200); }
+    else if (Math.random() < 0.5) pickTarget(f); else rest(f, performance.now() - rand(0, 4000));
+    return f;
+  }
+  function renderFlock() {
+    const list = sheepList();
+    const ids = new Set(list.map(s => s.id));
+    flock.forEach((f, id) => { if (!ids.has(id)) { f.el.remove(); flock.delete(id); } });
+    list.forEach(sh => { if (!flock.has(sh.id)) addSheepEl(sh); });
+    fields.classList.toggle('has-sheep', list.length > 0);
+    $('#fieldsCount').textContent = list.length ? `${list.length} sheep roam the pasture` : 'No sheep named yet';
+    const counts = {}; list.forEach(s => (counts[s.owner] = (counts[s.owner] || 0) + 1));
+    $('#flockFilter').innerHTML = `<button class="pill ${flockFilter ? '' : 'on'}" data-flock="">All ${list.length}</button>` +
+      PLAYERS.map(p => `<button class="pill ${flockFilter === p.id ? 'on' : ''}" data-flock="${p.id}" style="--pc:${p.color};--pt:${p.text}"><i></i>${esc(p.name)} ${counts[p.id] || 0}</button>`).join('');
+    $('#flockFilter').hidden = !list.length;
+    flock.forEach((f, id) => { const sh = list.find(s => s.id === id); f.el.classList.toggle('dim', !!flockFilter && sh.owner !== flockFilter); });
+  }
+  function fieldsFrame(now) {
+    const dt = Math.min(0.05, (now - fieldsLast) / 1000 || 0); fieldsLast = now;
+    flock.forEach(f => {
+      if (f.mode === 'walk') {
+        const dx = f.tx - f.x, dy = (f.ty - f.y) * 1.6, d = Math.hypot(dx, dy);
+        if (d < 0.01) rest(f, now);
+        else { const step = Math.min(d, f.v * dt * (0.6 + 0.6 * f.y)); f.x += dx / d * step; f.y += dy / d * step / 1.6; placeSheep(f); }
+      } else if (now > f.until && f !== pickedSheep) pickTarget(f);
+    });
+    fieldsRaf = requestAnimationFrame(fieldsFrame);
+  }
+  function openFields() {
+    if (fields.classList.contains('open')) return;
+    sound.click();
+    fields.classList.remove('closing'); fields.classList.add('open'); fields.setAttribute('aria-hidden', 'false');
+    document.body.style.overflow = 'hidden';
+    renderFlock();
+    flock.forEach(placeSheep);
+    fieldsLast = performance.now();
+    if (!fieldsRaf && !reducedMotion) fieldsRaf = requestAnimationFrame(fieldsFrame);
+  }
+  function closeFields() {
+    if (!fields.classList.contains('open')) return;
+    hideSheepCard();
+    fields.classList.add('closing');
+    setTimeout(() => {
+      fields.classList.remove('open', 'closing'); fields.setAttribute('aria-hidden', 'true');
+      document.body.style.overflow = '';
+      cancelAnimationFrame(fieldsRaf); fieldsRaf = null;
+    }, 430);
+  }
+  function baa(f) {
+    sound.baa();
+    f.el.classList.remove('baa'); void f.el.offsetWidth; f.el.classList.add('baa');
+    const b = document.createElement('span'); b.className = 'sheep-bubble'; b.textContent = 'Baa!';
+    f.el.appendChild(b); setTimeout(() => b.remove(), 1200);
+  }
+  function showSheepCard(id) {
+    const sh = (state.sheep || []).find(s => s.id === id), f = flock.get(id); if (!sh || !f) return;
+    const p = PLAYER_BY_ID[sh.owner] || PLAYERS[0];
+    if (pickedSheep) pickedSheep.el.classList.remove('picked');
+    pickedSheep = f; f.el.classList.add('picked');
+    rest(f, performance.now()); f.mode = 'idle'; f.el.classList.remove('grazing');
+    baa(f);
+    const card = $('#sheepCard');
+    card.innerHTML = `<div class="f-kicker">A sheep of the realm</div><div class="sc-name">${esc(sh.name)}</div>
+      <div class="sc-meta">Named by <b style="--pc:${p.color}"><i></i>${esc(p.name)}</b>${sh.date ? ` · ${fmtDate(sh.date)}` : ''}</div>
+      <div class="sc-actions"><button class="btn-quiet" data-unsheep="${sh.id}">Remove</button><button class="btn" data-sheepclose>Close</button></div>`;
+    card.classList.add('show');
+  }
+  function hideSheepCard() {
+    $('#sheepCard').classList.remove('show');
+    if (pickedSheep) { pickedSheep.el.classList.remove('picked'); pickedSheep.until = performance.now() + 800; pickedSheep = null; }
+  }
+
+  $('#sheepBtn').addEventListener('click', openFields);
+  $('#fieldsBack').addEventListener('click', closeFields);
+  $('#addSheepBtn').addEventListener('click', () => openSheepModal());
+  pasture.addEventListener('click', e => {
+    const el = e.target.closest('.sheep');
+    if (el) showSheepCard(el.dataset.id); else hideSheepCard();
+  });
+  $('#flockFilter').addEventListener('click', e => {
+    const b = e.target.closest('[data-flock]'); if (!b) return;
+    sound.click(); flockFilter = b.dataset.flock || null; renderFlock();
+  });
+  $('#sheepCard').addEventListener('click', e => {
+    if (e.target.closest('[data-sheepclose]')) return hideSheepCard();
+    const rm = e.target.closest('[data-unsheep]'); if (!rm) return;
+    const sh = state.sheep.find(s => s.id === rm.dataset.unsheep); if (!sh) return;
+    if (!confirm(`Remove ${sh.name} from the flock?`)) return;
+    hideSheepCard();
+    state.sheep = state.sheep.filter(s => s.id !== sh.id); save(); renderFlock(); render();
+    toast(`${sh.name} wandered off`);
+  });
+
+  // ---- Name-a-sheep form ----
+  const sheepModal = $('#sheepModal');
+  let sheepOwner = null;
+  function renderSheepOwners() {
+    $('#sheepOwnerPills').innerHTML = PLAYERS.map(p => `<button class="pill ${sheepOwner === p.id ? 'on' : ''}" data-owner="${p.id}" style="--pc:${p.color};--pt:${p.text}">${esc(p.name)}</button>`).join('');
+  }
+  function openSheepModal(owner) {
+    sound.click();
+    const lastGame = [...state.history].reverse().find(h => h.type === 'game');
+    sheepOwner = owner || (lastGame && lastGame.winner) || null;
+    $('#sheepName').value = ''; $('#sheepErr').textContent = '';
+    $('#sheepDate').value = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    renderSheepOwners();
+    sheepModal.classList.add('open'); sheepModal.setAttribute('aria-hidden', 'false');
+    setTimeout(() => $('#sheepName').focus(), 80);
+  }
+  function closeSheepModal() { sheepModal.classList.remove('open'); sheepModal.setAttribute('aria-hidden', 'true'); }
+  sheepModal.addEventListener('click', e => {
+    if (e.target === sheepModal || e.target.closest('[data-close]')) return closeSheepModal();
+    const b = e.target.closest('[data-owner]'); if (!b) return;
+    sheepOwner = b.dataset.owner; sound.click(); renderSheepOwners();
+  });
+  $('#sheepName').addEventListener('keydown', e => { if (e.key === 'Enter') $('#saveSheep').click(); });
+  $('#saveSheep').addEventListener('click', () => {
+    const name = $('#sheepName').value.trim().replace(/\s+/g, ' ');
+    const err = $('#sheepErr');
+    if (!name) { err.textContent = 'Every sheep needs a name.'; return; }
+    if (!sheepOwner) { err.textContent = 'Tap who named this sheep.'; return; }
+    const sh = { id: uid(), name, owner: sheepOwner, date: $('#sheepDate').value || new Date().toISOString().slice(0, 10), ts: Date.now() };
+    state.sheep = [...(state.sheep || []), sh];
+    save(); render();
+    closeSheepModal();
+    openFields();
+    flockFilter = null;
+    const f = addSheepEl(sh, true);
+    renderFlock();
+    setTimeout(() => baa(f), 800);
+    toast(`${name} joined the flock!`);
+  });
 
   /* ---------------- Boot ---------------- */
   (function boot() {
@@ -1480,7 +1670,7 @@
       if (JSON.stringify(hist) === JSON.stringify(state.history)) return;
       const before = computeStats();
       const animateFrom = {};
-      before.list.forEach(s => (animateFrom[s.id] = state.rankBy === 'wins' ? s.wins : s.points));
+      before.list.forEach(s => (animateFrom[s.id] = s.wins));
       state.history = hist;
       const after = computeStats();
       let celebrate = null;

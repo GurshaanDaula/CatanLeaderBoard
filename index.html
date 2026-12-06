@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700;900&family=Cinzel:wght@500;700;900&family=Alegreya+Sans:wght@400;500;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=2" />
+  <link rel="stylesheet" href="styles.css?v=3" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><polygon points='50,4 90,27 90,73 50,96 10,73 10,27' fill='%23f7c843' stroke='%235a3114' stroke-width='6'/><path d='M28 66 L24 38 L38 50 L50 30 L62 50 L76 38 L72 66 Z' fill='%23341a08'/></svg>" />
 </head>
 <body>
@@ -21,6 +21,7 @@
     <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2 3 6.6 7.2.8-5.4 4.9 1.5 7.1L12 17.8 5.7 21.4l1.5-7.1L1.8 9.4 9 8.6z"/></symbol>
     <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 2c1 4 6 6 6 12a6 6 0 0 1-12 0c0-3 1.5-5 3-6.5 0 2 1 3.5 2.5 3.5C13 11 11 7 12 2z"/></symbol>
     <symbol id="i-road" viewBox="0 0 24 24"><path d="M3 20 9 4h2l-1 4h4l-1-4h2l6 16h-6l-1-4h-4l-1 4zm7.5-8-.6 2.5h4.2l-.6-2.5z"/></symbol>
+    <symbol id="i-sheep" viewBox="0 0 24 24"><path d="M9 6.2a3 3 0 0 1 5.2-.6 3 3 0 0 1 4.2 2.3 3 3 0 0 1 1.4 5 3 3 0 0 1-3 4.1h-.3V20h-1.8v-3H9.6v3H7.8v-3.2A3 3 0 0 1 5.6 12a3 3 0 0 1 .5-3.9A3 3 0 0 1 9 6.2z"/><path d="M1.5 9.5c0-1.6 1.2-2.8 2.7-2.8.6 0 1.1.2 1.5.5-.9.9-1.3 2-1.2 3.3-.3 1-1.2 1.6-1.8 1.6-.8 0-1.2-1.2-1.2-2.6z"/></symbol>
     <symbol id="i-sword" viewBox="0 0 24 24"><path d="M20 2h2v2l-9.5 9.5 1.5 1.5-1.4 1.4-1.5-1.5-3.3 3.3.7 2.1-1.4 1.4-2.3-2.3-2.7 2.7-1.4-1.4 2.7-2.7L1.1 15.7l1.4-1.4 2.1.7 3.3-3.3-1.5-1.5L7.8 8.8l1.5 1.5z"/></symbol>
   </svg>
 
@@ -105,10 +106,7 @@
         </div>
       </div>
       <div class="top-actions">
-        <div class="seg" id="rankSeg" role="tablist" aria-label="Rank by">
-          <button data-rank="points">Points</button>
-          <button data-rank="wins">Wins</button>
-        </div>
+        <button class="btn btn-field" id="sheepBtn" aria-label="Open the sheep fields"><svg class="ico"><use href="#i-sheep"/></svg><span>Sheep Fields</span></button>
         <span class="sync-pill" id="syncPill" hidden></span>
         <button class="btn btn-gold" id="logGameBtn"><svg class="ico"><use href="#i-dice"/></svg> Log a Game</button>
         <button class="btn btn-icon" id="soundBtn" title="Sound" aria-label="Toggle sound"><svg class="ico"><use href="#i-sound"/></svg></button>
@@ -167,7 +165,7 @@
     <div class="modal-card" role="dialog" aria-labelledby="modalTitle">
       <button class="modal-x" data-close aria-label="Close">✕</button>
       <h2 class="modal-title" id="modalTitle">Record a Battle</h2>
-      <p class="modal-sub">Enter each player's final Victory Points. Every VP goes onto their total.</p>
+      <p class="modal-sub">Untick anyone who sat out, then tap who won.</p>
       <label class="date-row">Date <input type="date" id="gameDate" /></label>
       <div id="gameRows" class="game-rows"></div>
       <div class="award-block">
@@ -179,6 +177,55 @@
       <div class="modal-actions">
         <button class="btn" data-close>Cancel</button>
         <button class="btn btn-gold" id="saveGame">Seal it in history</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== Sheep fields ===== -->
+  <section id="fields" class="fields" aria-hidden="true" aria-labelledby="fieldsTitle">
+    <div class="f-sky" aria-hidden="true"><div class="f-sun"></div><i class="f-cloud c1"></i><i class="f-cloud c2"></i><i class="f-cloud c3"></i></div>
+    <svg class="f-hills" viewBox="0 0 1200 300" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0 170 C150 90 300 120 420 150 S700 60 860 120 S1100 110 1200 90 V300 H0Z" fill="#7fb24a"/>
+      <path d="M0 230 C200 170 380 200 560 215 S900 150 1200 200 V300 H0Z" fill="#8fcd47"/>
+      <g fill="#2f7a35"><circle cx="140" cy="128" r="16"/><circle cx="160" cy="122" r="20"/><circle cx="905" cy="104" r="15"/><circle cx="925" cy="98" r="19"/><circle cx="945" cy="106" r="14"/><circle cx="1110" cy="94" r="15"/></g>
+    </svg>
+    <div class="f-grass" aria-hidden="true"></div>
+    <div class="pasture" id="pasture"></div>
+    <svg class="f-fence" viewBox="0 0 1200 60" preserveAspectRatio="none" aria-hidden="true">
+      <g fill="#a8662f" stroke="#5a3114" stroke-width="3"><rect x="0" y="16" width="1200" height="9"/><rect x="0" y="36" width="1200" height="9"/></g>
+      <g fill="#c07a3d" stroke="#5a3114" stroke-width="3" id="fencePosts"></g>
+    </svg>
+    <header class="f-top">
+      <div>
+        <div class="f-kicker">Every win names a sheep</div>
+        <h2 class="f-title" id="fieldsTitle">The Sheep Fields</h2>
+        <div class="f-count" id="fieldsCount"></div>
+      </div>
+      <div class="f-actions">
+        <button class="btn btn-gold" id="addSheepBtn"><svg class="ico"><use href="#i-sheep"/></svg> Name a Sheep</button>
+        <button class="btn" id="fieldsBack">Back to the leaderboard</button>
+      </div>
+    </header>
+    <div class="flock-filter" id="flockFilter" role="group" aria-label="Show sheep named by"></div>
+    <div class="f-empty" id="fieldsEmpty">The pasture is empty. Win a match, then name the first sheep.</div>
+    <div class="sheep-card" id="sheepCard" role="dialog" aria-live="polite"></div>
+  </section>
+
+  <div class="modal" id="sheepModal" aria-hidden="true">
+    <div class="modal-card" role="dialog" aria-labelledby="sheepModalTitle">
+      <button class="modal-x" data-close aria-label="Close">✕</button>
+      <h2 class="modal-title" id="sheepModalTitle">Name a Sheep</h2>
+      <p class="modal-sub">The winner names a sheep, and it joins the flock for good.</p>
+      <label class="field-label" for="sheepName">Sheep's name</label>
+      <input class="text-input" id="sheepName" maxlength="24" autocomplete="off" placeholder="e.g. Sir Woolsworth" />
+      <div class="award-block">
+        <div class="award-label">Named by</div><div class="pills" id="sheepOwnerPills"></div>
+      </div>
+      <label class="date-row">Date <input type="date" id="sheepDate" /></label>
+      <div class="modal-err" id="sheepErr"></div>
+      <div class="modal-actions">
+        <button class="btn" data-close>Cancel</button>
+        <button class="btn btn-gold" id="saveSheep">Release into the field</button>
       </div>
     </div>
   </div>
@@ -201,7 +248,7 @@
 
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-  <script src="firebase-config.js?v=2"></script>
-  <script src="app.js?v=2"></script>
+  <script src="firebase-config.js?v=3"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

@@ -79,12 +79,16 @@ Content width `--content: 1180px`. Section gap `--sp-7`.
 - **Secondary button** (wood grain): Cancel, menu, icon buttons.
 - **Quiet button**: text-only on parchment (history Delete/Undo).
 - **Point tokens** (+ / −): round wooden pieces sitting on a tile's side edges.
-- **Hex tile** (player): sand rim, player-color face, number-token disc with the score; rank pips like
+- **Hex tile** (player): sand rim, player-color face, number-token disc with the player's wins; rank pips like
   Catan's probability dots (1st = 5 pips … 4th = 2). The leader's number is red, like a 6 or 8.
+  The site tracks wins only: no victory points anywhere.
 - **Honeycomb**: the four tiles in a 1-2-1 diamond, ordered by rank; tiles glide to their new slot when ranks change.
 - **Road to Victory**: a hex-grid island with a wooden road along the hex edges; each player is a settlement
   that travels along it to the finish city.
-- **Hall of Records**: 2×2 parchment badges (best game, win streak, longest-road and largest-army counts).
+- **Hall of Records**: 2×2 parchment badges (top shepherd, win streak, longest-road and largest-army counts).
+- **Sheep Fields**: full-screen pasture (sky, hills, grass, wooden fence). Each sheep a winner named wanders,
+  grazes and baas when tapped; its collar and name tag use the namer's player color. Opened from the green
+  "Sheep Fields" button (pasture green is used only for sheep things). "Name a Sheep" is the field's one gold action.
 - **Panels**: parchment surface, wood border, `--shadow-float`.
 - **Key chips** (`.key`): outlined, used for voyage controls.
 
@@ -97,6 +101,7 @@ Content width `--content: 1180px`. Section gap `--sp-7`.
 ## Motion
 
 - Opening: **voyage** (~16s, hold to sail faster, Esc/Skip) → **board assembles** (~7s) → leaderboard deals in.
+- Sheep: walk at a grazing pace, stop to graze 2–7s; a new sheep drops in from the sky and baas.
 - Rank changes: tiles glide (900ms, overshoot ease), numbers count up, settlements walk the road.
-- New leader: full-screen takeover in that player's color.
+- New leader: full-screen takeover in that player's color, with a light burst (at most ~110 pieces) so slower computers keep up.
 - `prefers-reduced-motion`: the voyage is skipped and ambient loops stop.
