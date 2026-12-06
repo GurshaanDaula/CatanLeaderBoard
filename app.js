@@ -159,6 +159,8 @@
       dice() { if (!on()) return; for (let i = 0; i < 9; i++) noise(i * 0.07 + Math.random() * 0.03, 0.05, 0.35, rand(1200, 3000)); },
       thud() { if (!on()) return; tone(90, 0, 0.35, 'sine', 0.5); noise(0, 0.12, 0.3, 300); },
       wave() { if (!on()) return; noise(0, 2.4, 0.12, 500, 'lowpass'); },
+      cannon() { if (!on()) return; tone(55, 0, 0.6, 'sine', 0.55); noise(0, 0.5, 0.5, 400, 'lowpass'); },
+      splash() { if (!on()) return; noise(0, 0.7, 0.3, 1200, 'bandpass'); },
       horn() { if (!on()) return; [196, 247, 294].forEach((f, i) => tone(f, i * 0.05, 1.6, 'sawtooth', 0.045)); tone(98, 0, 1.6, 'triangle', 0.2); },
       fanfare() {
         if (!on()) return;
@@ -188,39 +190,73 @@
      ===================================================================== */
   const voyage = (() => {
     const el = $('#voyage'), cv = $('#voyageCanvas'), ctx = cv.getContext('2d');
-    const SAIL_MS = 17000;
-    const CATAN_Z = 5600, STOP_D = 1050, Z_END = CATAN_Z - STOP_D;
     const SHIP_D = 220;
     const TS = 92; // Catan tile size (world units)
     let W, H, DPR, HY, F, CAMH, SHIP_Y;
     let camZ = 0, camX = 0, p = 0, speed = 1, holding = false, raf = null, last = 0, t = 0, arrived = false, finish = null;
+    let fx = [], nextShot = 0, flash = 0;
 
-    const ISLANDS = [
+    const CATAN_ISLANDS = [
       { z: 1150, x: -560, r: 200, kind: 'forest', name: 'Isle of Timber' },
       { z: 1900, x: 600, r: 180, kind: 'fields', name: 'The Wheatlands' },
       { z: 2650, x: -600, r: 210, kind: 'hills', name: 'Brickshore' },
       { z: 3350, x: 580, r: 190, kind: 'pasture', name: 'Sheep Holm' },
       { z: 4050, x: -580, r: 220, kind: 'mountains', name: 'The Ore Peaks' },
     ];
-    const CAPTIONS = [
-      [0.03, 0.19, 'Four settlers set sail at dusk…'],
-      [0.23, 0.39, '…past islands of timber, wheat and brick…'],
-      [0.44, 0.6, '…through waters where trades are struck and friendships are tested…'],
-      [0.65, 0.84, '…toward the one island only a true Lord can rule.'],
+    const ARCHIPELAGO = [
+      { z: 1550, x: 540, r: 150, kind: 'gold', name: 'Doubloon Cay' },
+      { z: 1950, x: -470, r: 115, kind: 'forest', name: 'Mistwood' },
+      { z: 2300, x: 690, r: 90, kind: 'gold', name: '' },
+      { z: 2750, x: -640, r: 175, kind: 'mountains', name: 'Skull Peak' },
+      { z: 3100, x: 430, r: 105, kind: 'gold', name: 'Treasure Isle' },
+      { z: 3450, x: -380, r: 85, kind: 'hills', name: 'Ember Islet' },
+      { z: 3750, x: 660, r: 150, kind: 'pasture', name: 'Gull Rock' },
+      { z: 4150, x: -560, r: 140, kind: 'gold', name: 'Blackwater Key' },
+      { z: 4500, x: 520, r: 80, kind: 'forest', name: '' },
     ];
-    const routeX = z => Math.sin(z / 650) * 140 * clamp((CATAN_Z - 900 - z) / 1600, 0, 1);
+    const SCENES = {
+      catan: {
+        sailMs: 17000, zEnd: 5600 - 1050, catan: { x: 0, z: 5600 }, islands: CATAN_ISLANDS, night: false, fleet: [],
+        dest: { name: 'Catan', x: 0, z: 5600 }, leagues: 'leagues to Catan', banner: 'Land ho!', brand: 'The voyage',
+        routeEnd: 5600 - TS * 5.8,
+        route: z => Math.sin(z / 650) * 140 * clamp((5600 - 900 - z) / 1600, 0, 1),
+        captions: [
+          [0.03, 0.19, 'Four settlers set sail at dusk…'],
+          [0.23, 0.39, '…past islands of timber, wheat and brick…'],
+          [0.44, 0.6, '…through waters where trades are struck and friendships are tested…'],
+          [0.65, 0.84, '…toward the one island only a true Lord can rule.'],
+        ],
+      },
+      pirates: {
+        sailMs: 23000, zEnd: 5000, catan: { x: -700, z: 1150 }, islands: ARCHIPELAGO, night: true,
+        fleet: [{ x: -270, z: 5560, k: 1, ph: 0 }, { x: 290, z: 5700, k: 1, ph: 2 }, { x: 0, z: 6150, k: 1.35, ph: 4 }],
+        dest: { name: 'Pirate Waters', x: 0, z: 6000 }, leagues: 'leagues into the unknown', banner: 'Pirates!', brand: 'Beyond Catan',
+        routeEnd: 5350,
+        route: z => Math.sin(z / 520) * 170 * clamp(z / 900, 0, 1) * clamp((5600 - z) / 900, 0, 1),
+        captions: [
+          [0.02, 0.15, 'But the sea had more to tell…'],
+          [0.19, 0.34, '…past Catan, into waters no map has charted…'],
+          [0.38, 0.54, '…islands glittering with gold, and fog that hides more than rocks…'],
+          [0.58, 0.72, '…until black sails rose out of the mist.'],
+          [0.78, 0.97, 'Battle stations!'],
+        ],
+      },
+    };
+    let S = SCENES.catan;
+    const ISLAND_FILL = { gold: '#e2c25a' };
 
     // ---- build islands' props (seeded so it's the same every time) ----
     const rng = mulberry(7);
-    ISLANDS.forEach(is => {
+    [...CATAN_ISLANDS, ...ARCHIPELAGO].forEach(is => {
       is.props = [];
-      const n = { forest: 16, fields: 10, hills: 8, pasture: 10, mountains: 5 }[is.kind];
+      const n = Math.round({ forest: 16, fields: 10, hills: 8, pasture: 10, mountains: 5, gold: 7 }[is.kind] * Math.min(1, is.r / 170));
       for (let i = 0; i < n; i++) {
         const a = rng() * Math.PI * 2, d = Math.sqrt(rng()) * is.r * 0.62;
-        const type = { forest: 'tree', fields: rng() < 0.15 ? 'hut' : 'wheat', hills: rng() < 0.3 ? 'kiln' : 'mound', pasture: rng() < 0.25 ? 'tree' : 'sheep', mountains: 'peak' }[is.kind];
+        const type = { forest: 'tree', fields: rng() < 0.15 ? 'hut' : 'wheat', hills: rng() < 0.3 ? 'kiln' : 'mound', pasture: rng() < 0.25 ? 'tree' : 'sheep', mountains: 'peak', gold: 'palm' }[is.kind];
         is.props.push({ x: is.x + Math.cos(a) * d, z: is.z + Math.sin(a) * d, type, k: 0.75 + rng() * 0.5 });
       }
       if (is.kind === 'mountains') is.props.push({ x: is.x, z: is.z, type: 'peak', k: 1.7 });
+      if (is.kind === 'gold') is.props.push({ x: is.x + is.r * 0.15, z: is.z - is.r * 0.2, type: 'chest', k: 1.1 });
     });
     // Catan: 19 tiles
     const catanTiles = [], catanProps = [];
@@ -232,7 +268,7 @@
         if (Math.abs(q + r) > 2) continue;
         const kind = q === 0 && r === 0 ? 'desert' : terr[k++];
         // board seen "upright": axial r runs along depth
-        const x = TS * Math.sqrt(3) * (q + r / 2), z = CATAN_Z - TS * 1.5 * r;
+        const x = TS * Math.sqrt(3) * (q + r / 2), z = -TS * 1.5 * r;
         catanTiles.push({ x, z, kind });
         const propType = { forest: 'tree', pasture: 'sheep', fields: 'wheat', hills: 'mound', mountains: 'peak', desert: null }[kind];
         if (propType) {
@@ -273,46 +309,60 @@
     // ---- drawing helpers ----
     function drawSky() {
       const g = ctx.createLinearGradient(0, 0, 0, HY);
-      g.addColorStop(0, '#140f33'); g.addColorStop(0.4, '#3a2463'); g.addColorStop(0.72, '#a8456e'); g.addColorStop(0.9, '#ff8f62'); g.addColorStop(1, '#ffd27a');
+      if (S.night) { g.addColorStop(0, '#03050d'); g.addColorStop(0.5, '#0d1430'); g.addColorStop(0.85, '#232a58'); g.addColorStop(1, '#4a4f80'); }
+      else { g.addColorStop(0, '#140f33'); g.addColorStop(0.4, '#3a2463'); g.addColorStop(0.72, '#a8456e'); g.addColorStop(0.9, '#ff8f62'); g.addColorStop(1, '#ffd27a'); }
       ctx.fillStyle = g; ctx.fillRect(0, 0, W, HY + 1);
+      if (flash > 0) { ctx.fillStyle = `rgba(220,230,255,${flash * 0.5})`; ctx.fillRect(0, 0, W, HY + 1); }
       // stars
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < (S.night ? 110 : 40); i++) {
         const sx = (i * 137.5 % 100) / 100 * W, sy = (i * 61.8 % 100) / 100 * HY * 0.45;
         ctx.globalAlpha = 0.25 + 0.25 * Math.sin(t * 2 + i); ctx.fillStyle = '#fff'; ctx.fillRect(sx, sy, 1.5, 1.5);
       }
       ctx.globalAlpha = 1;
       // sun
-      const sunR = Math.min(W, H) * 0.09, sx = W / 2, sy = HY - sunR * 0.25;
+      const sunR = Math.min(W, H) * (S.night ? 0.055 : 0.09), sx = S.night ? W * 0.68 : W / 2, sy = S.night ? HY * 0.42 : HY - sunR * 0.25;
+      if (S.night) {
+        const mg = ctx.createRadialGradient(sx, sy, 0, sx, sy, sunR * 6);
+        mg.addColorStop(0, 'rgba(200,215,255,.45)'); mg.addColorStop(1, 'rgba(200,215,255,0)');
+        ctx.fillStyle = mg; ctx.fillRect(0, 0, W, HY);
+        ctx.fillStyle = '#eef2ff'; ctx.beginPath(); ctx.arc(sx, sy, sunR, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = 'rgba(150,160,200,.35)'; ctx.beginPath(); ctx.arc(sx - sunR * 0.3, sy - sunR * 0.2, sunR * 0.22, 0, Math.PI * 2); ctx.arc(sx + sunR * 0.35, sy + sunR * 0.3, sunR * 0.15, 0, Math.PI * 2); ctx.fill();
+      }
       const glow = ctx.createRadialGradient(sx, sy, 0, sx, sy, sunR * 5);
+      if (S.night) glow.addColorStop(0, 'rgba(0,0,0,0)');
       glow.addColorStop(0, 'rgba(255,220,140,.75)'); glow.addColorStop(0.25, 'rgba(255,160,110,.35)'); glow.addColorStop(1, 'rgba(255,120,110,0)');
-      ctx.fillStyle = glow; ctx.fillRect(0, 0, W, HY);
-      ctx.fillStyle = '#ffe6a6'; ctx.beginPath(); ctx.arc(sx, sy, sunR, 0, Math.PI * 2); ctx.fill();
+      if (!S.night) {
+        ctx.fillStyle = glow; ctx.fillRect(0, 0, W, HY);
+        ctx.fillStyle = '#ffe6a6'; ctx.beginPath(); ctx.arc(sx, sy, sunR, 0, Math.PI * 2); ctx.fill();
+      }
       // clouds
       clouds.forEach(c => {
         c.x += c.v / 60; if (c.x > 1.3) c.x = -0.5;
         const cx = c.x * W, cy = c.y * HY * 2.2, cw = c.w * W;
         const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, cw / 2);
-        cg.addColorStop(0, 'rgba(255,170,160,.32)'); cg.addColorStop(1, 'rgba(255,170,160,0)');
+        cg.addColorStop(0, S.night ? 'rgba(120,130,170,.28)' : 'rgba(255,170,160,.32)'); cg.addColorStop(1, 'rgba(255,170,160,0)');
         ctx.save(); ctx.translate(cx, cy); ctx.scale(1, 0.18); ctx.translate(-cx, -cy);
         ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(cx, cy, cw / 2, 0, Math.PI * 2); ctx.fill(); ctx.restore();
       });
       // distant silhouettes on the horizon
-      ctx.fillStyle = 'rgba(58,36,99,.85)';
+      ctx.fillStyle = S.night ? 'rgba(10,14,34,.9)' : 'rgba(58,36,99,.85)';
       ctx.beginPath(); ctx.moveTo(W * 0.04, HY);
       ctx.quadraticCurveTo(W * 0.1, HY - H * 0.035, W * 0.17, HY - H * 0.012); ctx.quadraticCurveTo(W * 0.22, HY - H * 0.03, W * 0.29, HY); ctx.fill();
       ctx.beginPath(); ctx.moveTo(W * 0.74, HY); ctx.quadraticCurveTo(W * 0.82, HY - H * 0.04, W * 0.96, HY); ctx.fill();
     }
     function drawWater() {
       const g = ctx.createLinearGradient(0, HY, 0, H);
-      g.addColorStop(0, '#ffb27a'); g.addColorStop(0.06, '#c4607a'); g.addColorStop(0.22, '#4a3a7a'); g.addColorStop(0.55, '#173d6e'); g.addColorStop(1, '#0a2444');
+      if (S.night) { g.addColorStop(0, '#4a5585'); g.addColorStop(0.08, '#1f2a5a'); g.addColorStop(0.4, '#0d1a3e'); g.addColorStop(1, '#030a1c'); }
+      else { g.addColorStop(0, '#ffb27a'); g.addColorStop(0.06, '#c4607a'); g.addColorStop(0.22, '#4a3a7a'); g.addColorStop(0.55, '#173d6e'); g.addColorStop(1, '#0a2444'); }
       ctx.fillStyle = g; ctx.fillRect(0, HY, W, H - HY);
+      const gx = S.night ? W * 0.68 : W / 2;
       // sun glitter path
       for (let y = HY + 2; y < H; y += 5) {
         const k = (y - HY) / (H - HY);
         const w = (W * 0.05 + k * W * 0.22) * (0.5 + 0.5 * Math.sin(y * 0.9 + t * 6) * Math.sin(y * 0.23 - t * 2));
         if (w <= 2) continue;
-        ctx.globalAlpha = (1 - k) * 0.55; ctx.fillStyle = k < 0.3 ? '#ffe2a0' : '#ffb38a';
-        ctx.fillRect(W / 2 - w / 2 + Math.sin(y + t * 3) * 8, y, w, 1.6 + k * 2);
+        ctx.globalAlpha = (1 - k) * (S.night ? 0.4 : 0.55); ctx.fillStyle = S.night ? '#dfe8ff' : k < 0.3 ? '#ffe2a0' : '#ffb38a';
+        ctx.fillRect(gx - w / 2 + Math.sin(y + t * 3) * 8, y, w * (S.night ? 0.6 : 1), 1.6 + k * 2);
       }
       ctx.globalAlpha = 1;
     }
@@ -323,7 +373,7 @@
         const p = proj(w.x, w.z); if (!p || p.x < -60 || p.x > W + 60) return;
         const len = w.w * p.s, a = clamp(1 - p.d / 4200, 0, 1) * 0.55 * (0.6 + 0.4 * Math.sin(t * 2 + w.ph));
         if (len < 1) return;
-        ctx.strokeStyle = p.d > 2200 ? `rgba(255,200,180,${a})` : `rgba(210,235,255,${a})`;
+        ctx.strokeStyle = S.night ? `rgba(170,190,240,${a * 0.8})` : p.d > 2200 ? `rgba(255,200,180,${a})` : `rgba(210,235,255,${a})`;
         ctx.lineWidth = Math.max(0.6, 2.2 * p.s * 0.9);
         ctx.beginPath(); ctx.moveTo(p.x - len / 2, p.y); ctx.quadraticCurveTo(p.x, p.y - len * 0.12, p.x + len / 2, p.y); ctx.stroke();
       });
@@ -368,6 +418,24 @@
           ctx.fillStyle = '#d97a4a'; ctx.beginPath(); ctx.ellipse(x - 6 * s, y - 4 * s, 16 * s, 12 * s, 0, Math.PI, 0); ctx.fill();
           break;
         }
+        case 'palm': {
+          const sway = Math.sin(t * 1.5 + pr.x) * 4 * s;
+          ctx.strokeStyle = '#7a4a22'; ctx.lineWidth = Math.max(1, 5 * s); ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + 8 * s, y - 30 * s, x + 4 * s + sway, y - 56 * s); ctx.stroke();
+          ctx.fillStyle = '#2f8a3a';
+          for (let i = 0; i < 5; i++) { const a = -Math.PI / 2 + (i - 2) * 0.62; ctx.beginPath(); ctx.ellipse(x + 4 * s + sway + Math.cos(a) * 16 * s, y - 56 * s + Math.sin(a) * 9 * s + 6 * s, 18 * s, 5 * s, a, 0, Math.PI * 2); ctx.fill(); }
+          break;
+        }
+        case 'chest': {
+          const gl = ctx.createRadialGradient(x, y - 14 * s, 0, x, y - 14 * s, 60 * s);
+          gl.addColorStop(0, `rgba(255,214,90,${0.55 + 0.25 * Math.sin(t * 4)})`); gl.addColorStop(1, 'rgba(255,214,90,0)');
+          ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(x, y - 14 * s, 60 * s, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#7a4a22'; ctx.fillRect(x - 18 * s, y - 16 * s, 36 * s, 16 * s);
+          ctx.fillStyle = '#5a3114'; ctx.beginPath(); ctx.ellipse(x, y - 16 * s, 18 * s, 9 * s, 0, Math.PI, 0); ctx.fill();
+          ctx.fillStyle = '#f7c843'; ctx.fillRect(x - 3 * s, y - 14 * s, 6 * s, 8 * s);
+          for (let i = 0; i < 5; i++) { ctx.beginPath(); ctx.arc(x - 12 * s + i * 6 * s, y - 20 * s - (i % 2) * 3 * s, 3.5 * s, 0, Math.PI * 2); ctx.fill(); }
+          break;
+        }
         case 'sheep': {
           const bob = Math.sin(t * 3 + pr.x) * 1.5 * s;
           ctx.fillStyle = '#fbfaf3'; ctx.beginPath(); ctx.ellipse(x, y - 10 * s + bob, 13 * s, 9 * s, 0, 0, Math.PI * 2); ctx.fill();
@@ -377,6 +445,20 @@
         }
       }
     }
+    let labelBoxes = [];
+    // island names: nearest first, and a name that would overlap a nearer one is left out
+    function drawLabels() {
+      const placed = [];
+      ctx.textAlign = 'center'; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(10,8,30,.8)'; ctx.fillStyle = '#fbf3dc';
+      labelBoxes.sort((a, b) => a.d - b.d).forEach(L => {
+        ctx.font = `900 ${L.fs}px Cinzel, Georgia, serif`;
+        const w = ctx.measureText(L.text).width, b = { l: L.x - w / 2 - 8, r: L.x + w / 2 + 8, t: L.y - L.fs - 4, b: L.y + 6 };
+        if (placed.some(o => o.l < b.r && b.l < o.r && o.t < b.b && b.t < o.b)) return;
+        placed.push(b); ctx.globalAlpha = L.a;
+        ctx.strokeText(L.text, L.x, L.y); ctx.fillText(L.text, L.x, L.y);
+      });
+      ctx.globalAlpha = 1;
+    }
     function drawIsland(is) {
       const d = is.z - camZ; if (d < 60 || d > 3900) return;
       ctx.globalAlpha = fogAlpha(d);
@@ -384,16 +466,11 @@
       if (!shallow || !sand || !land) { ctx.globalAlpha = 1; return; }
       ctx.fillStyle = 'rgba(120,220,220,.28)'; poly(shallow); ctx.fill();
       ctx.fillStyle = '#ecd9a0'; poly(sand); ctx.fill();
-      ctx.fillStyle = TERRAIN[is.kind].fill; poly(land); ctx.fill();
+      ctx.fillStyle = ISLAND_FILL[is.kind] || TERRAIN[is.kind].fill; poly(land); ctx.fill();
       is.props.slice().sort((a, b) => b.z - a.z).forEach(drawProp);
       // name banner
       const c = proj(is.x, is.z, 160);
-      if (c && d < 2700) {
-        const fs = clamp(c.s * 46, 10, 26);
-        ctx.font = `900 ${fs}px Cinzel, Georgia, serif`; ctx.textAlign = 'center';
-        ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(20,15,51,.75)'; ctx.strokeText(is.name.toUpperCase(), c.x, c.y);
-        ctx.fillStyle = '#fbf3dc'; ctx.fillText(is.name.toUpperCase(), c.x, c.y);
-      }
+      if (c && d < 2700 && is.name) labelBoxes.push({ text: is.name.toUpperCase(), x: c.x, y: c.y, fs: clamp(c.s * 46, 10, 26), a: fogAlpha(d), d });
       ctx.globalAlpha = 1;
     }
     function hexPts(cx, cz, size) {
@@ -402,29 +479,32 @@
       return pts;
     }
     function drawCatan() {
-      const d = CATAN_Z - camZ; if (d > 6200) return;
-      ctx.globalAlpha = clamp((6200 - d) / 1600, 0, 1);
+      const C = S.catan, d = C.z - camZ; if (d > 6200) return;
+      const R0 = TS * 5.6;
+      ctx.globalAlpha = clamp((6200 - d) / 1600, 0, 1) * clamp((d - R0 * 1.15) / 260, 0, 1);
+      if (ctx.globalAlpha <= 0) { ctx.globalAlpha = 1; return; }
       // sea ring + sand frame (flat-top big hex)
       const R = TS * 5.6, frame = [], frame2 = [];
       for (let i = 0; i < 6; i++) {
         const a = Math.PI / 3 * i;
-        frame.push(proj(Math.cos(a) * R, CATAN_Z + Math.sin(a) * R));
-        frame2.push(proj(Math.cos(a) * R * 1.12, CATAN_Z + Math.sin(a) * R * 1.12));
+        frame.push(proj(C.x + Math.cos(a) * R, C.z + Math.sin(a) * R));
+        frame2.push(proj(C.x + Math.cos(a) * R * 1.12, C.z + Math.sin(a) * R * 1.12));
       }
       if (frame.some(q => !q) || frame2.some(q => !q)) { ctx.globalAlpha = 1; return; }
       ctx.fillStyle = 'rgba(120,220,230,.25)'; poly(frame2); ctx.fill();
       ctx.fillStyle = '#5a3114'; poly(frame); ctx.fill();
-      const inner = frame.map(q => ({ x: q.x + (W / 2 - q.x) * 0.03, y: q.y + ((frame[0].y + frame[3].y) / 2 - q.y) * 0.04 }));
+      const fcx = (frame[0].x + frame[3].x) / 2, fcy = (frame[0].y + frame[3].y) / 2;
+      const inner = frame.map(q => ({ x: q.x + (fcx - q.x) * 0.03, y: q.y + (fcy - q.y) * 0.04 }));
       ctx.fillStyle = '#2d8fd0'; poly(inner); ctx.fill();
       catanTiles.forEach(tile => {
-        const outer = hexPts(tile.x, tile.z, TS), face = hexPts(tile.x, tile.z, TS * 0.88);
+        const outer = hexPts(tile.x + C.x, tile.z + C.z, TS), face = hexPts(tile.x + C.x, tile.z + C.z, TS * 0.88);
         if (!outer || !face) return;
         ctx.fillStyle = '#ecd9a0'; poly(outer); ctx.fill();
         ctx.fillStyle = TERRAIN[tile.kind].fill; poly(face); ctx.fill();
       });
-      catanProps.slice().sort((a, b) => b.z - a.z).forEach(drawProp);
+      catanProps.map(pr => ({ ...pr, x: pr.x + C.x, z: pr.z + C.z })).sort((a, b) => b.z - a.z).forEach(drawProp);
       // beacon on the desert — where the throne waits
-      const b = proj(0, CATAN_Z, 0);
+      const b = proj(C.x, C.z, 0);
       if (b) {
         const s = b.s, pulse = 0.6 + 0.4 * Math.sin(t * 3);
         const g = ctx.createRadialGradient(b.x, b.y - 70 * s, 0, b.x, b.y - 70 * s, 160 * s);
@@ -442,14 +522,15 @@
       ctx.globalAlpha = 1;
     }
     function drawRoute() {
-      for (let z = camZ + SHIP_D + 70; z < CATAN_Z - TS * 5.8; z += 60) {
-        const q = proj(routeX(z), z); if (!q) continue;
+      for (let z = camZ + SHIP_D + 70; z < S.routeEnd; z += 60) {
+        const q = proj(S.route(z), z); if (!q) continue;
         const a = clamp(1 - q.d / 4500, 0, 1) * 0.85;
         ctx.fillStyle = `rgba(255,244,220,${a})`;
         ctx.beginPath(); ctx.arc(q.x, q.y, Math.max(0.8, 5 * q.s), 0, Math.PI * 2); ctx.fill();
       }
     }
     function drawBirds() {
+      if (S.night) return;
       ctx.strokeStyle = 'rgba(30,20,50,.7)'; ctx.lineCap = 'round';
       birds.forEach(b => {
         b.x += b.v / 60; if (b.x > 1.15) { b.x = -0.15; b.y = rand(0.08, 0.22); }
@@ -474,78 +555,141 @@
       foam.addColorStop(0, 'rgba(255,255,255,.5)'); foam.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = foam; ctx.beginPath(); ctx.ellipse(sx, sy + u * 0.08, u * 0.6, u * 0.2, 0, 0, Math.PI * 2); ctx.fill();
     }
-    function drawShip(steer) {
-      const u = Math.min(W * 0.13, H * 0.16);
-      drawWake(u);
-      const roll = Math.sin(t * 1.3) * 0.04 + steer * 0.45;
-      const bob = Math.sin(t * 2.1) * u * 0.03;
-      ctx.save(); ctx.translate(W / 2, SHIP_Y + bob); ctx.rotate(roll);
-      // reflection/shadow
+    // One vessel, stern view. style: 'family' (striped sail) or 'pirate' (black sail + skull)
+    function drawVessel(cx, cy, u, roll, style) {
+      const pirate = style === 'pirate';
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(roll);
       ctx.fillStyle = 'rgba(10,20,40,.35)'; ctx.beginPath(); ctx.ellipse(0, u * 0.13, u * 0.62, u * 0.11, 0, 0, Math.PI * 2); ctx.fill();
-      // hull (stern view)
       const hull = ctx.createLinearGradient(0, -u * 0.4, 0, u * 0.14);
-      hull.addColorStop(0, '#a8662f'); hull.addColorStop(1, '#4a2810');
+      hull.addColorStop(0, pirate ? '#4a3020' : '#a8662f'); hull.addColorStop(1, pirate ? '#1a0f08' : '#4a2810');
       ctx.fillStyle = hull; ctx.strokeStyle = '#2b1709'; ctx.lineWidth = u * 0.025;
       ctx.beginPath(); ctx.moveTo(-u * 0.56, -u * 0.38); ctx.quadraticCurveTo(-u * 0.6, u * 0.04, -u * 0.22, u * 0.12);
       ctx.lineTo(u * 0.22, u * 0.12); ctx.quadraticCurveTo(u * 0.6, u * 0.04, u * 0.56, -u * 0.38); ctx.closePath(); ctx.fill(); ctx.stroke();
       ctx.strokeStyle = 'rgba(0,0,0,.25)'; ctx.lineWidth = u * 0.012;
       [-0.22, -0.08, 0.04].forEach(yy => { ctx.beginPath(); ctx.moveTo(-u * 0.55, u * yy); ctx.quadraticCurveTo(0, u * (yy + 0.06), u * 0.55, u * yy); ctx.stroke(); });
-      ctx.strokeStyle = '#f7c843'; ctx.lineWidth = u * 0.03; ctx.beginPath(); ctx.moveTo(-u * 0.56, -u * 0.38); ctx.lineTo(u * 0.56, -u * 0.38); ctx.stroke();
-      // stern windows glow
+      ctx.strokeStyle = pirate ? '#a3261b' : '#f7c843'; ctx.lineWidth = u * 0.03; ctx.beginPath(); ctx.moveTo(-u * 0.56, -u * 0.38); ctx.lineTo(u * 0.56, -u * 0.38); ctx.stroke();
+      const win = pirate ? '255,110,70' : '255,210,122';
       [-0.22, 0, 0.22].forEach(xx => {
-        ctx.fillStyle = '#ffd27a'; ctx.fillRect(u * xx - u * 0.05, -u * 0.31, u * 0.1, u * 0.08);
+        ctx.fillStyle = `rgb(${win})`; ctx.fillRect(u * xx - u * 0.05, -u * 0.31, u * 0.1, u * 0.08);
         const gl = ctx.createRadialGradient(u * xx, -u * 0.27, 0, u * xx, -u * 0.27, u * 0.18);
-        gl.addColorStop(0, 'rgba(255,210,122,.45)'); gl.addColorStop(1, 'rgba(255,210,122,0)'); ctx.fillStyle = gl; ctx.fillRect(u * xx - u * 0.2, -u * 0.47, u * 0.4, u * 0.4);
+        gl.addColorStop(0, `rgba(${win},.45)`); gl.addColorStop(1, `rgba(${win},0)`); ctx.fillStyle = gl; ctx.fillRect(u * xx - u * 0.2, -u * 0.47, u * 0.4, u * 0.4);
       });
-      // mast
-      ctx.fillStyle = '#5a3114'; ctx.fillRect(-u * 0.03, -u * 2.35, u * 0.06, u * 2.0);
-      // main sail with family stripes
-      const flutter = Math.sin(t * 3.2) * u * 0.025;
+      ctx.fillStyle = '#3a2210'; ctx.fillRect(-u * 0.03, -u * 2.35, u * 0.06, u * 2.0);
+      const flutter = Math.sin(t * 3.2 + cx * 0.01) * u * 0.025;
       const sail = () => { ctx.beginPath(); ctx.moveTo(-u * 0.62, -u * 1.72); ctx.quadraticCurveTo(0, -u * 1.64 + flutter, u * 0.62, -u * 1.72); ctx.lineTo(u * 0.68, -u * 0.62); ctx.quadraticCurveTo(0, -u * 0.46 + flutter, -u * 0.68, -u * 0.62); ctx.closePath(); };
       ctx.save(); sail(); ctx.clip();
-      PLAYERS.forEach((pl, i) => { ctx.fillStyle = pl.color; ctx.fillRect(-u * 0.7 + i * u * 0.35, -u * 1.8, u * 0.36, u * 1.4); });
+      if (pirate) {
+        ctx.fillStyle = '#16161c'; ctx.fillRect(-u * 0.7, -u * 1.8, u * 1.4, u * 1.4);
+        // skull & crossbones
+        ctx.strokeStyle = '#ece6d6'; ctx.lineWidth = u * 0.06; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(-u * 0.3, -u * 0.82); ctx.lineTo(u * 0.3, -u * 1.38); ctx.moveTo(u * 0.3, -u * 0.82); ctx.lineTo(-u * 0.3, -u * 1.38); ctx.stroke();
+        ctx.fillStyle = '#ece6d6'; ctx.beginPath(); ctx.arc(0, -u * 1.18, u * 0.2, 0, Math.PI * 2); ctx.fill(); ctx.fillRect(-u * 0.11, -u * 1.04, u * 0.22, u * 0.12);
+        ctx.fillStyle = '#16161c'; ctx.beginPath(); ctx.arc(-u * 0.08, -u * 1.2, u * 0.055, 0, Math.PI * 2); ctx.arc(u * 0.08, -u * 1.2, u * 0.055, 0, Math.PI * 2); ctx.fill();
+      } else {
+        PLAYERS.forEach((pl, i) => { ctx.fillStyle = pl.color; ctx.fillRect(-u * 0.7 + i * u * 0.35, -u * 1.8, u * 0.36, u * 1.4); });
+      }
       const shade = ctx.createLinearGradient(-u * 0.7, 0, u * 0.7, 0);
       shade.addColorStop(0, 'rgba(0,0,0,.28)'); shade.addColorStop(0.5, 'rgba(255,255,255,.12)'); shade.addColorStop(1, 'rgba(0,0,0,.28)');
       ctx.fillStyle = shade; ctx.fillRect(-u * 0.7, -u * 1.8, u * 1.4, u * 1.4);
       ctx.restore();
       sail(); ctx.strokeStyle = '#2b1709'; ctx.lineWidth = u * 0.02; ctx.stroke();
-      // yards
-      ctx.strokeStyle = '#5a3114'; ctx.lineWidth = u * 0.045;
+      ctx.strokeStyle = '#3a2210'; ctx.lineWidth = u * 0.045;
       ctx.beginPath(); ctx.moveTo(-u * 0.7, -u * 1.74); ctx.lineTo(u * 0.7, -u * 1.74); ctx.stroke();
-      // top sail
-      ctx.fillStyle = '#f6e8c4'; ctx.beginPath(); ctx.moveTo(-u * 0.36, -u * 2.22); ctx.quadraticCurveTo(0, -u * 2.18 + flutter, u * 0.36, -u * 2.22);
+      ctx.fillStyle = pirate ? '#22222a' : '#f6e8c4'; ctx.beginPath(); ctx.moveTo(-u * 0.36, -u * 2.22); ctx.quadraticCurveTo(0, -u * 2.18 + flutter, u * 0.36, -u * 2.22);
       ctx.lineTo(u * 0.42, -u * 1.82); ctx.quadraticCurveTo(0, -u * 1.74 + flutter, -u * 0.42, -u * 1.82); ctx.closePath(); ctx.fill(); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(-u * 0.42, -u * 2.24); ctx.lineTo(u * 0.42, -u * 2.24); ctx.stroke();
-      // rigging
       ctx.strokeStyle = 'rgba(43,23,9,.6)'; ctx.lineWidth = u * 0.008;
       [[-0.7, -1.74], [0.7, -1.74], [-0.42, -2.24], [0.42, -2.24]].forEach(([a, b2]) => { ctx.beginPath(); ctx.moveTo(u * a, u * b2); ctx.lineTo(u * a * 0.75, -u * 0.38); ctx.stroke(); });
-      // pennant
       const fy = -u * 2.35;
-      ctx.fillStyle = '#f7c843'; ctx.beginPath(); ctx.moveTo(0, fy);
+      ctx.fillStyle = pirate ? '#0d0d10' : '#f7c843'; ctx.beginPath(); ctx.moveTo(0, fy);
       ctx.quadraticCurveTo(u * 0.25, fy + Math.sin(t * 7) * u * 0.05, u * 0.5, fy + u * 0.04 + Math.sin(t * 7 + 1) * u * 0.05);
       ctx.lineTo(0, fy + u * 0.14); ctx.fill();
-      // lantern
+      if (pirate) { ctx.fillStyle = '#ece6d6'; ctx.beginPath(); ctx.arc(u * 0.18, fy + u * 0.06, u * 0.03, 0, Math.PI * 2); ctx.fill(); }
       const lg = ctx.createRadialGradient(0, -u * 0.48, 0, 0, -u * 0.48, u * 0.3);
-      lg.addColorStop(0, 'rgba(255,226,140,.9)'); lg.addColorStop(1, 'rgba(255,226,140,0)');
+      lg.addColorStop(0, pirate ? 'rgba(255,90,60,.8)' : 'rgba(255,226,140,.9)'); lg.addColorStop(1, 'rgba(255,226,140,0)');
       ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(0, -u * 0.48, u * 0.3, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
+    }
+    function drawShip(steer) {
+      const u = Math.min(W * 0.13, H * 0.16);
+      drawWake(u);
+      drawVessel(W / 2, SHIP_Y + Math.sin(t * 2.1) * u * 0.03, u, Math.sin(t * 1.3) * 0.04 + steer * 0.45, 'family');
+    }
+    function drawPirate(ps) {
+      const q = proj(ps.x, ps.z); if (!q) return;
+      ctx.globalAlpha = clamp((3600 - q.d) / 900, 0, 1);
+      if (ctx.globalAlpha <= 0) { ctx.globalAlpha = 1; return; }
+      const u = 170 * ps.k * q.s;
+      const foam = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, u * 0.8);
+      foam.addColorStop(0, 'rgba(220,235,255,.35)'); foam.addColorStop(1, 'rgba(220,235,255,0)');
+      ctx.fillStyle = foam; ctx.beginPath(); ctx.ellipse(q.x, q.y + u * 0.08, u * 0.8, u * 0.18, 0, 0, Math.PI * 2); ctx.fill();
+      drawVessel(q.x, q.y + Math.sin(t * 1.8 + ps.ph) * u * 0.03, u, Math.sin(t * 1.1 + ps.ph) * 0.06, 'pirate');
+      ctx.globalAlpha = 1;
+    }
+    // cannon fire: flashes at the pirates, splashes around us
+    function fire() {
+      const shooters = S.fleet.filter(ps => ps.z - camZ < 3000);
+      if (!shooters.length) return;
+      const ps = shooters[Math.floor(Math.random() * shooters.length)];
+      const side = ps.x > camX ? -1 : 1;
+      fx.push({ type: 'flash', x: ps.x + side * 90 * ps.k, z: ps.z, y: 40, t0: t });
+      fx.push({ type: 'smoke', x: ps.x + side * 110 * ps.k, z: ps.z, y: 45, t0: t });
+      fx.push({ type: 'splash', x: camX + rand(-260, 260), z: camZ + SHIP_D + rand(-40, 260), t0: t + 0.55, boom: true });
+      sound.cannon();
+    }
+    function drawFx() {
+      fx = fx.filter(f => t - f.t0 < 2);
+      fx.forEach(f => {
+        const age = t - f.t0; if (age < 0) return;
+        const q = proj(f.x, f.z, f.y || 0); if (!q) return;
+        if (f.type === 'flash' && age < 0.3) {
+          const r = 120 * q.s * (1 + age * 3), a = 1 - age / 0.3;
+          const g = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, r);
+          g.addColorStop(0, `rgba(255,240,180,${a})`); g.addColorStop(0.4, `rgba(255,140,40,${a * 0.8})`); g.addColorStop(1, 'rgba(255,80,20,0)');
+          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, Math.PI * 2); ctx.fill();
+        }
+        if (f.type === 'smoke') {
+          for (let i = 0; i < 4; i++) {
+            const r = (30 + i * 12) * q.s * (0.5 + age), a = clamp(0.55 - age * 0.3, 0, 1);
+            ctx.fillStyle = `rgba(190,195,210,${a})`; ctx.beginPath(); ctx.arc(q.x + i * 14 * q.s * (q.x > W / 2 ? -1 : 1), q.y - age * 40 * q.s - i * 8 * q.s, r, 0, Math.PI * 2); ctx.fill();
+          }
+        }
+        if (f.type === 'splash') {
+          if (f.boom && !f.done) { f.done = true; el.classList.remove('quake'); void el.offsetWidth; el.classList.add('quake'); sound.splash(); }
+          const k = age / 1.1; if (k > 1) return;
+          const hgt = Math.sin(k * Math.PI) * 220 * q.s, wid = 40 * q.s * (1 + k);
+          ctx.fillStyle = `rgba(235,245,255,${0.85 * (1 - k)})`;
+          ctx.beginPath(); ctx.moveTo(q.x - wid, q.y); ctx.quadraticCurveTo(q.x - wid * 0.3, q.y - hgt * 1.1, q.x, q.y - hgt); ctx.quadraticCurveTo(q.x + wid * 0.3, q.y - hgt * 1.1, q.x + wid, q.y); ctx.fill();
+          ctx.beginPath(); ctx.ellipse(q.x, q.y, wid * 1.5, wid * 0.35, 0, 0, Math.PI * 2); ctx.fill();
+        }
+      });
+    }
+    function drawFog() {
+      if (!S.night) return;
+      for (let i = 0; i < 5; i++) {
+        const y = HY + (H - HY) * (0.04 + i * 0.07), x = ((t * (12 + i * 5) + i * 300) % (W * 1.6)) - W * 0.3;
+        const g = ctx.createRadialGradient(x, y, 0, x, y, W * 0.45);
+        g.addColorStop(0, 'rgba(170,180,215,.16)'); g.addColorStop(1, 'rgba(170,180,215,0)');
+        ctx.save(); ctx.translate(x, y); ctx.scale(1, 0.12); ctx.translate(-x, -y);
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, W * 0.45, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+      }
     }
 
     // ---- HUD ----
     let lastCaption = -1;
     function hud() {
       const shipZ = camZ + SHIP_D;
-      const next = ISLANDS.find(is => is.z > shipZ + 150);
-      const target = next || { name: 'Catan', x: 0, z: CATAN_Z };
+      const next = S.islands.find(is => is.name && is.z > shipZ + 150);
+      const target = next || S.dest;
       $('#vyNext').textContent = target.name;
       const ang = Math.atan2(target.x - camX, target.z - shipZ) * 180 / Math.PI;
       $('#vyNeedle').setAttribute('transform', `rotate(${ang.toFixed(1)} 32 32)`);
-      $('#vyLeagues').textContent = Math.max(0, Math.ceil((Z_END - camZ) / 110));
-      const ci = CAPTIONS.findIndex(([a, b]) => p >= a && p <= b);
+      $('#vyLeagues').textContent = Math.max(0, Math.ceil((S.zEnd - camZ) / 110));
+      const ci = S.captions.findIndex(([a, b]) => p >= a && p <= b);
       if (ci !== lastCaption) {
         const cap = $('#vyCaption');
         cap.classList.remove('show');
-        if (ci >= 0) setTimeout(() => { cap.textContent = CAPTIONS[ci][2]; cap.classList.add('show'); }, lastCaption >= 0 ? 500 : 0);
+        if (ci >= 0) setTimeout(() => { cap.textContent = S.captions[ci][2]; cap.classList.add('show'); }, lastCaption >= 0 ? 500 : 0);
         lastCaption = ci;
       }
     }
@@ -554,20 +698,26 @@
       const dt = Math.min(0.05, (now - last) / 1000 || 0); last = now; t += dt;
       speed += ((holding ? 3.2 : 1) - speed) * Math.min(1, dt * 3);
       if (!arrived) {
-        p = Math.min(1, p + dt * 1000 / SAIL_MS * speed);
-        camZ = Z_END * (0.5 - 0.5 * Math.cos(Math.PI * p));
+        p = Math.min(1, p + dt * 1000 / S.sailMs * speed);
+        camZ = S.zEnd * (0.5 - 0.5 * Math.cos(Math.PI * p));
         if (p >= 1) arrive();
       }
+      if (S.fleet.length && p > 0.74 && t > nextShot) { fire(); nextShot = t + rand(0.7, 1.4); }
+      if (S.night && Math.random() < dt * 0.12) flash = 1;
+      flash = Math.max(0, flash - dt * 4);
       const shipZ = camZ + SHIP_D;
-      camX = routeX(shipZ);
-      const steer = (routeX(shipZ + 60) - routeX(shipZ)) / 60;
+      camX = S.route(shipZ);
+      const steer = (S.route(shipZ + 60) - S.route(shipZ)) / 60;
       ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-      drawSky(); drawWater(); drawBirds(); drawWaves();
-      // islands + catan far→near
-      const items = ISLANDS.map(is => ({ d: is.z - camZ, draw: () => drawIsland(is) }));
-      items.push({ d: CATAN_Z - camZ, draw: drawCatan });
+      labelBoxes = [];
+      drawSky(); drawWater(); drawBirds(); drawWaves(); drawFog();
+      const items = S.islands.map(is => ({ d: is.z - camZ, draw: () => drawIsland(is) }));
+      items.push({ d: S.catan.z - camZ, draw: drawCatan });
+      S.fleet.forEach(ps => items.push({ d: ps.z - camZ, draw: () => drawPirate(ps) }));
       items.sort((a, b) => b.d - a.d).forEach(it => it.draw());
+      drawLabels();
       drawRoute();
+      drawFx();
       drawShip(steer);
       hud();
       raf = requestAnimationFrame(frame);
@@ -577,8 +727,8 @@
       arrived = true; holding = false; el.classList.remove('holding');
       $('#vyCaption').classList.remove('show');
       $('#vyLandHo').classList.add('show');
-      sound.horn();
-      await sleep(1900);
+      if (S.fleet.length) { fire(); setTimeout(fire, 350); setTimeout(fire, 700); } else sound.horn();
+      await sleep(S.fleet.length ? 2300 : 1900);
       if (!finish) return;
       el.classList.add('arrive');
       const f = finish; finish = null; f('arrived');
@@ -586,13 +736,17 @@
 
     function stop() { cancelAnimationFrame(raf); raf = null; el.classList.add('gone'); }
 
-    function play() {
+    function play(sceneName = 'catan') {
       return new Promise(res => {
         if (reducedMotion) return res('skip');
+        S = SCENES[sceneName];
         resize();
-        camZ = 0; p = 0; t = 0; speed = 1; arrived = false; holding = false; lastCaption = -1;
-        camX = routeX(SHIP_D); seedWaves();
-        el.className = 'voyage';
+        camZ = 0; p = 0; t = 0; speed = 1; arrived = false; holding = false; lastCaption = -1; fx = []; nextShot = 0; flash = 0;
+        camX = S.route(SHIP_D); seedWaves();
+        el.className = 'voyage' + (S.night ? ' night' : '');
+        $('#vyLandHo').textContent = S.banner;
+        $('.vy-brand small').textContent = S.brand;
+        $('#vyLeaguesLabel').textContent = S.leagues;
         $('#vyLandHo').classList.remove('show'); $('#vyCaption').classList.remove('show');
         last = performance.now();
         cancelAnimationFrame(raf); raf = requestAnimationFrame(frame);
@@ -722,6 +876,117 @@
     if (result === 'skip') { $('#intro').classList.add('gone'); revealApp(); return; }
     await playIntro({ fromVoyage: true });
   }
+
+  /* =====================================================================
+     SECRET: the voyage continues → pirates → expansion reveal
+     ===================================================================== */
+  function shipSvg(color, pirate = false) {
+    const sail = pirate ? '#16161c' : color;
+    return `<svg viewBox="-34 -50 68 66" aria-hidden="true">
+      <path d="M-30 0 H30 L22 13 H-22 Z" fill="${pirate ? '#3a2416' : '#8a5227'}" stroke="#2b1709" stroke-width="2.5" stroke-linejoin="round"/>
+      <path d="M-26 4 H26" stroke="${pirate ? '#a3261b' : '#f7c843'}" stroke-width="2"/>
+      <line x1="0" y1="-46" x2="0" y2="0" stroke="#2b1709" stroke-width="3"/>
+      <path d="M-19 -38 Q0 -31 19 -38 L17 -8 Q0 -4 -17 -8 Z" fill="${sail}" stroke="#2b1709" stroke-width="2" stroke-linejoin="round"/>
+      ${pirate ? '<circle cx="0" cy="-25" r="6" fill="#ece6d6"/><rect x="-3.5" y="-20" width="7" height="4" fill="#ece6d6"/><circle cx="-2.3" cy="-25.5" r="1.6" fill="#16161c"/><circle cx="2.3" cy="-25.5" r="1.6" fill="#16161c"/><path d="M-9 -12 L9 -18 M9 -12 L-9 -18" stroke="#ece6d6" stroke-width="2.2" stroke-linecap="round"/>' : ''}
+      <path d="M0 -46 L13 -42 L0 -38 Z" fill="${pirate ? '#0d0d10' : '#f7c843'}"/>
+    </svg>`;
+  }
+  function buildExpansionBoard() {
+    const S = 46, R3 = Math.sqrt(3);
+    const land = { '0,0': 'mountains', '1,-1': 'forest', '1,0': 'fields', '0,1': 'pasture', '-1,1': 'hills',
+      '0,-2': 'hills', '2,0': 'pasture', '-2,2': 'mountains', '-2,0': 'gold', '2,-2': 'gold', '-1,-1': null };
+    const cells = [];
+    for (let q = -3; q <= 3; q++) for (let r = -3; r <= 3; r++) {
+      if (Math.abs(q + r) > 3) continue;
+      const ring = Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
+      const x = S * R3 * (q + r / 2), y = S * 1.5 * r;
+      cells.push({ q, r, x, y, ring, ang: Math.atan2(y, x), kind: land[`${q},${r}`] || 'sea' });
+    }
+    cells.sort((a, b) => a.ring - b.ring || a.ang - b.ang);
+    let tiles = '', coins = '';
+    cells.forEach((c, i) => {
+      const d = (0.25 + i * 0.045).toFixed(2);
+      let face;
+      if (c.kind === 'sea') {
+        face = `<polygon points="${hexPoints(S - 3)}" fill="#1f6fb0"/><polygon points="${hexPoints(S - 3)}" fill="url(#exShade)"/>
+          <g class="ex-wave" stroke="rgba(255,255,255,.35)" stroke-width="2" fill="none" stroke-linecap="round"><path d="M-20 -6 q6 -5 12 0 t12 0"/><path d="M-6 12 q6 -5 12 0 t12 0"/></g>`;
+      } else if (c.kind === 'gold') {
+        face = `<polygon points="${hexPoints(S)}" fill="#ecd9a0"/><polygon points="${hexPoints(S - 5)}" fill="#e2c25a"/><polygon points="${hexPoints(S - 5)}" fill="url(#exShade)"/>
+          <path d="M-26 10 Q-8 -2 4 8 T28 -4" stroke="#f7e08a" stroke-width="6" fill="none" stroke-linecap="round"/>`;
+        coins += `<g transform="translate(${c.x.toFixed(1)},${(c.y - 4).toFixed(1)})"><g class="ex-coin" style="--d:${(3.7 + coins.length % 3 * 0.15).toFixed(2)}s">
+          <ellipse cx="-8" cy="6" rx="9" ry="4" fill="#a86e06"/><ellipse cx="-8" cy="3" rx="9" ry="4" fill="#f7c843" stroke="#8a5a07" stroke-width="1.5"/>
+          <ellipse cx="8" cy="4" rx="9" ry="4" fill="#a86e06"/><ellipse cx="8" cy="0" rx="9" ry="4" fill="#f7c843" stroke="#8a5a07" stroke-width="1.5"/>
+          <ellipse cx="0" cy="-5" rx="9" ry="4" fill="#ffe58a" stroke="#8a5a07" stroke-width="1.5"/></g></g>`;
+      } else {
+        const t = TERRAIN[c.kind];
+        face = `<polygon points="${hexPoints(S)}" fill="#ecd9a0"/><polygon points="${hexPoints(S - 5)}" fill="${t.fill}"/><polygon points="${hexPoints(S - 5)}" fill="url(#exShade)"/>
+          <text y="2" font-size="26" text-anchor="middle" dominant-baseline="middle">${t.icon}</text>`;
+      }
+      tiles += `<g transform="translate(${c.x.toFixed(1)},${c.y.toFixed(1)})"><g class="ex-tile" style="--d:${d}s">${face}</g></g>`;
+    });
+    const at = (q, r) => ({ x: S * R3 * (q + r / 2), y: S * 1.5 * r });
+    const pir = at(-1, -1);
+    const fleetSpots = [[3, -3, 1, -1], [-3, 3, -1, 1], [3, 0, 1, 0], [-3, 0, -1, 0]];
+    const fleet = PLAYERS.map((pl, i) => {
+      const [q, r, dx, dy] = fleetSpots[i], pt = at(q, r);
+      return `<g transform="translate(${pt.x.toFixed(1)},${(pt.y + 6).toFixed(1)}) scale(.8)"><g class="ex-fleet" style="--d:${(2.9 + i * 0.18).toFixed(2)}s;--fx:${dx * 220}px;--fy:${dy * 120}px">${shipSvg(pl.color).replace(/<\/?svg[^>]*>/g, '')}</g></g>`;
+    }).join('');
+    const FR = S * 7.2;
+    const frame = Array.from({ length: 6 }, (_, i) => { const a = Math.PI / 3 * i; return `${(FR * Math.cos(a)).toFixed(1)},${(FR * Math.sin(a)).toFixed(1)}`; }).join(' ');
+    $('#exBoard').innerHTML = `<svg viewBox="-360 -320 720 640" xmlns="http://www.w3.org/2000/svg">
+      <defs><radialGradient id="exShade" cx="35%" cy="25%" r="80%"><stop offset="0" stop-color="#fff" stop-opacity=".25"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".3"/></radialGradient></defs>
+      <g class="ib-frame"><polygon points="${frame}" fill="#3a2210" stroke="#ecd9a0" stroke-width="5"/></g>
+      ${tiles}${coins}${fleet}
+      <g transform="translate(${pir.x.toFixed(1)},${(pir.y + 8).toFixed(1)}) scale(1.25)"><g class="ex-pirate" style="--d:2.35s">${shipSvg('#000', true).replace(/<\/?svg[^>]*>/g, '')}</g></g>
+    </svg>`;
+  }
+
+  let expansionSkip = null;
+  async function playExpansion() {
+    const ex = $('#expansion');
+    ex.className = 'expansion';
+    scrollTo(0, 0);
+    let li = 0;
+    const letters = txt => [...txt].map(ch => ch === ' ' ? '<span style="display:inline-block;width:.3em"></span>' : `<span class="ch" style="--i:${li++};--r:${rand(-25, 25).toFixed(0)}deg">${esc(ch)}</span>`).join('');
+    $('#exLine1').innerHTML = letters('PIRATES');
+    $('#exLine2').innerHTML = letters('& SEAFARERS');
+    $('#exShips').innerHTML = PLAYERS.map(pl => shipSvg(pl.color)).join('');
+    buildExpansionBoard();
+    let skipped = false;
+    const done = new Promise(res => { expansionSkip = () => { skipped = true; res(); }; });
+    const step = ms => Promise.race([sleep(ms), done]);
+    const run = (async () => {
+      await step(2350); if (skipped) return;
+      sound.thud();
+      await step(1300); if (skipped) return;
+      sound.plus();
+      await step(1100); if (skipped) return;
+      ex.classList.add('phase-title');
+      await step(900); if (skipped) return;
+      sound.fanfare(); confetti.burst('#2d8fd0', 'treasure');
+      await step(7500);
+    })();
+    await Promise.race([run, done]);
+    expansionSkip = null;
+    confetti.stop();
+    ex.classList.add('exit');
+    await sleep(1000);
+    ex.classList.add('gone');
+  }
+  $('#expansion').addEventListener('click', () => expansionSkip && expansionSkip());
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && expansionSkip) expansionSkip(); });
+
+  let secretRunning = false;
+  async function playSecret() {
+    if (secretRunning || introRunning) return;
+    secretRunning = true;
+    sound.unlock();
+    await voyage.play('pirates');
+    await playExpansion();
+    revealApp();
+    secretRunning = false;
+  }
+  $('#secretBtn').addEventListener('click', playSecret);
 
   function revealApp() {
     const app = $('#app');
@@ -1165,7 +1430,7 @@
 
   const confetti = (() => {
     const cv = $('#confetti'), ctx = cv.getContext('2d');
-    let parts = [], raf = null, spawnUntil = 0, color = '#f7c843';
+    let parts = [], raf = null, spawnUntil = 0, color = '#f7c843', treasure = false;
     const resize = () => { cv.width = innerWidth * devicePixelRatio; cv.height = innerHeight * devicePixelRatio; };
     addEventListener('resize', resize); resize();
     function spawn(n, burst) {
@@ -1175,7 +1440,7 @@
         parts.push({ x: burst ? W / 2 : rand(0, W), y: burst ? H / 2 : -40,
           vx: burst ? rand(-14, 14) : rand(-1.5, 1.5), vy: burst ? rand(-18, -4) : rand(2, 5),
           r: rand(0, Math.PI * 2), vr: rand(-0.2, 0.2), size: rand(16, 34),
-          type: kind < 0.45 ? 'emoji' : kind < 0.8 ? 'hex' : 'coin',
+          type: treasure ? (kind < 0.65 ? 'coin' : 'hex') : kind < 0.45 ? 'emoji' : kind < 0.8 ? 'hex' : 'coin',
           emoji: RESOURCES[(Math.random() * RESOURCES.length) | 0], col: [color, '#f7c843', '#ffffff', color][(Math.random() * 4) | 0] });
       }
     }
@@ -1197,7 +1462,7 @@
       else { raf = null; ctx.clearRect(0, 0, innerWidth, innerHeight); }
     }
     return {
-      burst(c) { color = c; spawnUntil = performance.now() + 4500; setTimeout(() => spawn(140, true), 850); if (!raf) raf = requestAnimationFrame(frame); },
+      burst(c, mode) { color = c; treasure = mode === 'treasure'; spawnUntil = performance.now() + 4500; setTimeout(() => spawn(140, true), 850); if (!raf) raf = requestAnimationFrame(frame); },
       stop() { spawnUntil = 0; },
     };
   })();
