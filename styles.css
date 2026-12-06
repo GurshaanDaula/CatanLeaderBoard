@@ -547,3 +547,4 @@ body.shake .app, body.shake .leader-overlay .lo-content { animation: shake .55s 
 @media (prefers-reduced-motion: reduce) {
   .f-cloud, .sheep .sh-leg, .sheep .sh-wool { animation: none !important; }
 }
+.flock-filter[hidden] { display: none; }
